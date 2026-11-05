@@ -87,6 +87,7 @@ input::placeholder { color: #5C6573; }
 .legrow.past { color: var(--mut); background: #12161C; }
 .legrow.now { box-shadow: inset 3px 0 0 var(--amber); }
 .legrow.short { background: var(--warnbg); color: var(--warn); }
+.pumprow { padding: 6px 8px 6px 40px; border-bottom: 1px solid var(--line2); font-size: 13px; color: var(--amber); }
 .legrow select, .legrow input { height: 38px; font-size: 14px; padding: 0 4px; font-family: var(--mono); }
 .legrow .flag { color: var(--warn); }
 .legno { height: 38px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--mut); font-family: var(--mono); font-size: 13px; }

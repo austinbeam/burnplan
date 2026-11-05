@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { loadGuide } from './guide.js';
 
 export const APP_NAME = 'Burnplan';
-export const APP_VERSION = 'v42'; // keep in step with VERSION in sw.js
+export const APP_VERSION = 'v43'; // keep in step with VERSION in sw.js
 // Filled in by the deploy workflow with the commit and time; 'dev' when run locally.
 export const APP_BUILD = '__BUILD__';
 const MIN = 60000;
@@ -177,8 +177,15 @@ function requiredLanding(f, atMs) {
 
 function planCheck(f) {
   const p = f.plan;
-  return P.checkPlan({ cfg: f.cfg, segs: p.segs, legs: p.legs, levels: p.levels, startMin: p.startMin, endMin: p.endMin, requiredLanding: requiredLanding(f), fromEngineStart: p.startMin === 0, parked: P.parkedTanks(f) });
+  return P.checkPlan({ cfg: f.cfg, segs: p.segs, legs: p.legs, levels: p.levels, startMin: p.startMin, endMin: p.endMin, requiredLanding: requiredLanding(f), fromEngineStart: p.startMin === 0, parked: P.parkedTanks(f), transfers: p.transfers || [] });
 }
+
+// Pumped tip tanks (types with transfer tanks only). The timer trigger is a flight-timer reading;
+// the planner works in minutes from engine start.
+const hasPumps = (f) => P.hasPumped(f.cfg);
+const timerZeroMin = (f) => (f.engineStart && timerZero(f) ? (timerZero(f) - f.engineStart) / MIN : (f.taxiMin || 0) - timerOffMin(f));
+const pumpAtMin = (f) => timerZeroMin(f) + P.pumpCfg(f.cfg).timeMin;
+const tipsTxt = (ids) => (ids.length > 1 ? 'Tip pumps' : `${ids[0]} pump`);
 
 function planAbs(f, plan = f.plan) {
   if (!f.engineStart) return [];
@@ -193,7 +200,7 @@ function planAt(f, T) {
 
 function savePlanHistory(f, reason) {
   f.planHistory = f.planHistory || [];
-  f.planHistory.push({ at: now(), reason, startMin: f.plan.startMin, endMin: f.plan.endMin, legs: f.plan.legs.map((l) => ({ ...l })), source: f.plan.source, createdAt: f.plan.at, created: f.plan.reason });
+  f.planHistory.push({ at: now(), reason, startMin: f.plan.startMin, endMin: f.plan.endMin, legs: f.plan.legs.map((l) => ({ ...l })), ...(f.plan.transfers ? { transfers: f.plan.transfers.map((x) => ({ ...x })) } : {}), source: f.plan.source, createdAt: f.plan.at, created: f.plan.reason });
   if (f.planHistory.length > 120) f.planHistory.shift();
 }
 // Replace the plan, keeping the old one in the flight's history with the reason for the change.
@@ -203,15 +210,16 @@ function setPlan(f, plan, reason) {
 }
 const legTxt = (l) => `${l.tank} ${Math.round(l.min)}m`;
 
-function generateFor(f, { startMin, endMin, segs, levels, currentTank, switchFrom }) {
-  const g = P.generatePlan({ cfg: f.cfg, segs, startMin, endMin, levels, currentTank, switchFrom, requiredLanding: requiredLanding(f), parked: P.parkedTanks(f) });
-  return { startMin, endMin, segs, levels: { ...levels }, legs: g.legs.map((l) => ({ tank: l.tank, min: l.min })), source: currentTank ? 'rebuilt' : 'generated', at: now() };
+function generateFor(f, { startMin, endMin, segs, levels, currentTank, switchFrom, pumpsOn }) {
+  const pumps = hasPumps(f) ? { pumpsOn: pumpsOn || [], pumpAtMin: pumpAtMin(f) } : {};
+  const g = P.generatePlan({ cfg: f.cfg, segs, startMin, endMin, levels, currentTank, switchFrom, requiredLanding: requiredLanding(f), parked: P.parkedTanks(f), ...pumps });
+  return { startMin, endMin, segs, levels: { ...levels }, legs: g.legs.map((l) => ({ tank: l.tank, min: l.min })), ...(g.transfers ? { transfers: g.transfers } : {}), source: currentTank ? 'rebuilt' : 'generated', at: now() };
 }
 
 function rebuildFrom(f, atMs, reason) {
   const est = P.estimate(f, f.cfg, atMs);
   const rs = P.remainingSegs(f, atMs);
-  setPlan(f, generateFor(f, { startMin: rs.startMin, endMin: rs.endMin, segs: rs.segs, levels: est.levels, currentTank: est.active }), reason ? `Rebuilt (${reason})` : 'Rebuilt');
+  setPlan(f, generateFor(f, { startMin: rs.startMin, endMin: rs.endMin, segs: rs.segs, levels: est.levels, currentTank: est.active, pumpsOn: est.pumping }), reason ? `Rebuilt (${reason})` : 'Rebuilt');
 }
 
 // Keep plan legs 0..i exactly as they are and regenerate everything after them, starting with a
@@ -222,8 +230,10 @@ function rebuildAfterLeg(f, i) {
   if (!row) return;
   const at = row.startMin + row.min;
   const kept = p.legs.slice(0, i + 1).map((l) => ({ ...l }));
-  const rest = at < p.endMin - 0.5 ? generateFor(f, { startMin: at, endMin: p.endMin, segs: p.segs, levels: row.levels, switchFrom: row.tank }).legs : [];
-  setPlan(f, { ...p, legs: [...kept, ...rest], source: 'rebuilt' }, `Rebuilt after leg ${i + 1} (kept ${kept.map(legTxt).join(', ')})`);
+  const gen = at < p.endMin - 0.5 ? generateFor(f, { startMin: at, endMin: p.endMin, segs: p.segs, levels: row.levels, switchFrom: row.tank }) : { legs: [] };
+  const rest = gen.legs;
+  const transfers = p.transfers || gen.transfers ? [...(p.transfers || []).filter((x) => x.atMin < at - 1e-6), ...(gen.transfers || [])] : undefined;
+  setPlan(f, { ...p, legs: [...kept, ...rest], ...(transfers ? { transfers } : {}), source: 'rebuilt' }, `Rebuilt after leg ${i + 1} (kept ${kept.map(legTxt).join(', ')})`);
 }
 
 function flightTitle(f) {
@@ -330,6 +340,7 @@ function checkAlerts() {
       if (f.cfg.alerts?.vibrate !== false && navigator.vibrate) navigator.vibrate([400, 150, 400]);
     }
   }
+  if (hasPumps(f) && !est.empty && !P.landingAt(f, t)) checkPumpAlerts(f, est, t);
   const ph = P.phaseAt(f, t);
   if (ph.phase === 'climb' && !ph.until) {
     const exp = ph.since + P.climbLenMin(f, P.activeClimb(f, t)) * MIN;
@@ -343,6 +354,27 @@ function checkAlerts() {
     }
   }
   checkLanding();
+}
+
+// Tip pump reminders: pumps on at the planned transfer, and off when a tip should be empty or its
+// main full. Each fires once (per planned time / per pump-on entry).
+function checkPumpAlerts(f, est, t) {
+  const st = P.pumpStatus(f, f.cfg, t, est);
+  const ring = (a, n) => { ui.alert = a; renderAlert(); if (f.cfg.alerts?.sound !== false) beep(n); if (f.cfg.alerts?.vibrate !== false && navigator.vibrate) navigator.vibrate(n > 1 ? [400, 150, 400] : [200]); };
+  for (const tr of f.plan.transfers || []) {
+    if (tr.running) continue;
+    const ids = tr.tanks.filter((id) => { const x = st.find((y) => y.tank === id); return x && !x.on && x.level > 0.05; });
+    const at = MS(f, tr.atMin);
+    const key = `${f.id}:pumpon:${Math.round(at / MIN)}:${tr.tanks.join('+')}`;
+    if (ids.length && t >= at && t - at < 10 * MIN && !ui.fired.has(key)) { ui.fired.add(key); return ring({ kind: 'pump', on: true, tanks: ids, at }, 3); }
+  }
+  const pumpEv = (id) => f.events.filter((e) => e.type === 'pump' && e.on && (e.tanks || []).includes(id) && e.at <= t).sort((a, b) => a.at - b.at).pop();
+  const off = st.filter((x) => x.on && x.offAt <= t + 30000);
+  const fresh = off.filter((x) => !ui.fired.has(`${f.id}:pumpoff:${x.tank}:${pumpEv(x.tank)?.at}`));
+  if (fresh.length) {
+    for (const x of fresh) ui.fired.add(`${f.id}:pumpoff:${x.tank}:${pumpEv(x.tank)?.at}`);
+    ring({ kind: 'pump', on: false, tanks: off.map((x) => x.tank), why: fresh[0].offWhy, into: fresh[0].into, at: Math.min(...fresh.map((x) => x.offAt)) }, 2);
+  }
 }
 
 function renderAlert() {
@@ -366,6 +398,13 @@ function renderAlert() {
       <div class="big">Still climbing?</div>
       <div class="small">Burn stays at climb rate until you level off.</div>
       <div class="row"><button class="btn grow" data-act="alertLevel">Level off</button><button class="btn grow" data-act="alertDismiss">Still climbing</button></div></div>`;
+    return;
+  }
+  if (a.kind === 'pump') {
+    bar.innerHTML = `<div class="inner ${a.on ? '' : 'pre'}" role="alert">
+      <div class="row between"><span>${a.on ? 'Planned tip transfer' : a.why === 'full' ? `${esc(a.into)} main full` : 'Tip should be empty'}</span><span>${timerZ(f, a.at)}</span></div>
+      <div class="big">${esc(tipsTxt(a.tanks))} ${a.on ? 'on' : 'off'}</div>
+      <div class="row"><button class="btn grow" data-act="alertPump">${a.on ? 'Log pumps on' : 'Log pumps off'}</button><button class="btn grow" data-act="alertDismiss">Dismiss</button></div></div>`;
     return;
   }
   if (a.kind === 'empty') {
@@ -504,7 +543,7 @@ function draftCalc(d) {
     levels[t.id] = isFinite(v) ? Math.min(Math.max(v, 0), t.capacity) : t.capacity;
   }
   const aboard = Object.values(levels).reduce((a, b) => a + b, 0);
-  const aboveFloors = cfg.tanks.reduce((a, t) => a + Math.max(0, levels[t.id] - cfg.rules.floor.gal), 0);
+  const aboveFloors = cfg.tanks.reduce((a, t) => a + Math.max(0, levels[t.id] - (P.isPumped(t) ? 0 : cfg.rules.floor.gal)), 0);
   const out = { cfg, ov, levels, aboard, aboveFloors, taxiMin, eteMin, totalFuel };
   if (!isFinite(eteMin) || eteMin <= 0) return { ...out, incomplete: true };
   const tl = P.buildTimeline(cfg, { taxiMin, eteMin, totalFuel: isFinite(totalFuel) ? totalFuel : 0, climbMin: P.parseDur(d.climbMin), climbGph: num(d.climbGph), cruiseGph: num(d.cruiseGph), descentMin: P.parseDur(d.descentMin), descentGph: num(d.descentGph), taxiInMin: d.taxiIn === '' || d.taxiIn == null ? null : num(d.taxiIn) });
@@ -776,7 +815,7 @@ function viewPlan() {
           <span class="right ${r.flags.includes('imbalance') ? 'flag' : Math.abs(r.imb) >= cfg.rules.imbalance.gal - 2 ? 'flag w' : 'mut'}">${f1(Math.abs(r.imb))}</span>
           <button class="iconbtn" style="width:28px;height:36px" aria-label="Delete leg ${i + 1}" data-act="delLeg" data-i="${i}">${ICON.del}</button>
           ${phaseLines(P.phasesBetween(p.segs, r.startMin, r.startMin + r.min), f.engineStart ? fmtTimer(timerAt(f, MS(f, r.startMin + r.min))) : fmtTimer(planTimer(f, r.startMin + r.min)))}
-        </div>`;
+        </div>${(r.pumps || []).map((x) => `<div class="pumprow" data-pumprow>${esc(tipsTxt(x.tanks))} on at <span class="mono">${f.engineStart ? fmtTimer(timerAt(f, MS(f, x.atMin))) : fmtTimer(planTimer(f, x.atMin))}</span> · ${x.tanks.map((id) => `${esc(id)} ${f1(x.fuel?.[id] ?? 0)} → ${esc(tm[id]?.transfer?.into || '')}`).join(', ')}${x.early ? ' · moved earlier (floor)' : ''}${x.noRoom ? ' · main fills first' : ''}</div>`).join('')}`;
       }).join('')}
       ${shortMin > 0.5 ? `<div class="legrow short"><span>!</span><span style="font-family:var(--sans);font-weight:600">short</span><span>${timeLbl(chk.planEnd)}</span><span>${Math.round(shortMin)}</span><span>${f1(shortFuel)}</span><span>—</span><span class="right">—</span><span></span></div>` : ''}
     </div>
@@ -904,10 +943,12 @@ function planeSvg(cfg) {
 
 function gauge(cfg, t, level, on, done = false) {
   const pct = Math.max(0, Math.min(100, (level / t.capacity) * 100));
-  const fl = (cfg.rules.floor.gal / t.capacity) * 100;
+  const fl = P.isPumped(t) ? -10 : (cfg.rules.floor.gal / t.capacity) * 100;
   const low = level < cfg.rules.floor.gal - P.TOL;
-  return `<button type="button" class="gauge ${t.spot === 'tip' ? 'tip' : ''} ${on ? 'on' : ''} ${low ? 'low' : ''} ${done ? 'done' : ''}" data-act="tapTank" data-tank="${esc(t.id)}" aria-label="${esc(t.name)} ${f1(level)} of ${t.capacity} gallons${on ? ', selected now' : ', tap to record a switch'}">
-    <div class="nm">${esc(t.id)}${on ? ' · ON' : done ? ' · DONE' : ''}</div>
+  const pumped = P.isPumped(t);
+  const lowP = !pumped && low;
+  return `<button type="button" class="gauge ${t.spot === 'tip' ? 'tip' : ''} ${on ? 'on' : ''} ${lowP ? 'low' : ''} ${done ? 'done' : ''}" data-act="tapTank" data-tank="${esc(t.id)}" aria-label="${esc(t.name)} ${f1(level)} of ${t.capacity} gallons${pumped ? (on ? `, pump on into ${esc(t.transfer.into)}, tap to log pump off` : `, pumped into ${esc(t.transfer.into)}, tap to log pump on`) : on ? ', selected now' : ', tap to record a switch'}">
+    <div class="nm">${esc(t.id)}${pumped ? (on ? ' · PUMP' : done ? ' · DONE' : '') : on ? ' · ON' : done ? ' · DONE' : ''}</div>
     <div class="tube" aria-hidden="true"><div class="lvl" style="height:${pct}%"></div><div class="flr" style="bottom:${fl}%"></div></div>
     <div class="g">${f1(level)}</div><div class="of">of ${t.capacity}</div></button>`;
 }
@@ -927,7 +968,7 @@ function renderFlyLive() {
   const side = (arr) => arr.reduce((a, t) => a + est.levels[t.id], 0);
   const SL = side(L), SR = side(R), imb = SL - SR;
   const parked = P.parkedTanks(f, T);
-  const onNow = (id) => P.tanksOf(cfg, est.active).includes(id);
+  const onNow = (id) => (P.isPumped(P.tankMap(cfg)[id]) ? (est.pumping || []).includes(id) : P.tanksOf(cfg, est.active).includes(id));
   const el = $('#elapsed'); if (el && f.engineStart) el.textContent = fmtTimerS(timerAt(f, now())); // header is always the live timer
   const z = $('#flyZ'); if (z) z.textContent = flyMode(f) === 'timer' ? `${hm(T)} · ${zt(T)}` : zt(T);
 
@@ -986,16 +1027,49 @@ function renderFlyLive() {
         <button class="btn" data-act="openSheet" data-sheet="check">GI 275</button></div>`}
     </div>`;
   }
+  // Tip pumps (only on types with pumped tanks).
+  let pumpCard = '';
+  let tipHold = 0; // fuel in tips that isn't pumping and isn't planned to be: not usable for landing
+  if (hasPumps(f) && started && !est.frozen) {
+    const st = P.pumpStatus(f, cfg, T, est);
+    const plan = ui.viewTime ? planAt(f, T) : f.plan;
+    const on = st.filter((x) => x.on);
+    const pend = st.filter((x) => !x.on && x.level > 0.05 && !parked.includes(x.tank));
+    const nowMin = (T - f.engineStart) / MIN;
+    const trs = (plan.transfers || []).filter((x) => !x.running && x.tanks.some((id) => pend.some((p) => p.tank === id))).sort((a, b) => a.atMin - b.atMin);
+    const tr = trs[0];
+    tipHold = pend.filter((p) => !(plan.transfers || []).some((x) => x.tanks.includes(p.tank))).reduce((a, p) => a + p.level, 0);
+    const pc = P.pumpCfg(cfg);
+    const why = { room: 'when the mains have room for the tips', level: `when the main is down to ${f1(pc.level)} gal`, time: `at ${fmtTimer(pc.timeMin)} on the timer` }[pc.trigger];
+    const rows = [];
+    if (on.length) {
+      rows.push(`<div class="row between"><span class="mut small">${tipsTxt(on.map((x) => x.tank))} on</span><span class="mono small mut">${f1(pc.gph)} gph each</span></div>`);
+      for (const x of on) rows.push(`<div class="row between"><span style="font-size:18px;font-weight:600">${esc(x.tank)} ${f1(x.level)} → ${esc(x.into)}</span><span style="text-align:right">${x.level <= 0.05 ? '<span class="mono" style="color:var(--warn)">tip empty · pump off</span>' : x.room <= 0.05 ? `<span class="mono" style="color:var(--warn)">${esc(x.into)} full · pump off</span>` : `<span class="small mut">off ${x.offWhy === 'full' ? `(${esc(x.into)} full)` : '(tip empty)'}</span> <span class="mono">${fmtTimerS(timerAt(f, x.offAt))}</span><br><span class="mono small" style="color:var(--amber)" ${ui.viewTime ? `data-viewcount>${countFromTxt(x.offAt, T, fmtTimer(timerAt(f, T)))}` : `data-count="${x.offAt}">${countTxt(x.offAt)}`}</span>`}</span></div>`);
+      rows.push(`<button class="btn primary block" data-act="pumpSheet" data-on="off" data-tanks="${esc(on.map((x) => x.tank).join(','))}">${on.length > 1 ? 'Pumps off' : `${esc(on[0].tank)} pump off`}</button>`);
+    }
+    if (pend.length) {
+      const ids = tr ? tr.tanks.filter((id) => pend.some((p) => p.tank === id)) : pend.map((p) => p.tank);
+      const at = tr ? MS(f, tr.atMin) : null;
+      const late = at != null && at < T;
+      rows.push(`<div class="row between"><span class="mut small">${tr ? (late ? (ui.viewTime ? 'plan says pumps on' : 'Plan says pumps on now') : 'Next') : 'Not planned to pump'}</span><span class="small mut">${ids.map((id) => `${esc(id)} ${f1(pend.find((p) => p.tank === id).level)}`).join(' · ')} gal</span></div>`);
+      if (tr) rows.push(`<div class="row between"><span style="font-size:18px;font-weight:600">${esc(tipsTxt(ids))} on</span><span style="text-align:right"><span class="mono" style="font-size:20px;color:${late ? 'var(--warn)' : 'var(--amber)'}">${fmtTimerS(timerAt(f, at))}</span><br><span class="mono small" style="color:${late ? 'var(--warn)' : 'var(--amber)'}" ${ui.viewTime ? `data-viewcount>${countFromTxt(at, T, fmtTimer(timerAt(f, T)))}` : `data-count="${at}">${countTxt(at)}`}</span></span></div>
+        <div class="small mut">${tr.early ? 'Earlier than your timer setting: the mains would reach the floor first.' : tr.later ? 'The rest, once the main has room for it.' : `Planned ${why}.`}${tr.noRoom ? ` The main fills first: pump off when it's full.` : ''}</div>`);
+      else rows.push(`<div class="small mut">The flight ends before the pump reminder (${why}). Tip fuel isn't counted as landing fuel until it's pumped.</div>`);
+      rows.push(`<button class="btn ${on.length || !(at != null && at - T < 10 * MIN) ? '' : 'primary'} block" data-act="pumpSheet" data-on="on" data-tanks="${esc(ids.join(','))}">${ids.length > 1 ? 'Pumps on' : `${esc(ids[0])} pump on`}</button>`);
+    }
+    if (rows.length) pumpCard = `<div class="card" data-pumpcard>${rows.join('')}</div>`;
+  }
+
   let dest = '';
   if (started && !est.frozen && !P.landingAt(f, T)) {
     const rs = P.remainingSegs(f, T);
     const need = P.fuelBetween(rs.segs, rs.startMin, rs.endMin); // through taxi-in
     const req = requiredLanding(f, T);
-    const lands = est.total - need;
+    const lands = est.total - tipHold - need;
     const arr = MS(f, rs.landMin ?? rs.endMin);
     const ok = lands >= req - P.TOL;
     const resRate = P.reserveGph(cfg);
-    const reachAt = !ok && est.total > req ? MS(f, rs.startMin + P.timeForFuel(rs.segs, rs.startMin, est.total - req)) : null;
+    const reachAt = !ok && est.total - tipHold > req ? MS(f, rs.startMin + P.timeForFuel(rs.segs, rs.startMin, est.total - tipHold - req)) : null;
     dest = `<div class="card">
       <div class="row between"><span class="mut small">To ${esc(f.divert?.ident || f.to || 'destination')}</span><span style="text-align:right">${timerZ(f, arr)}<br><span class="z">${dur((rs.landMin ?? rs.endMin) - rs.startMin)} to go</span></span></div>
       <div class="kv"><span class="mut">Lands with</span><span class="v" style="color:${ok ? 'var(--tx)' : 'var(--warn)'}">${f1(lands)} = ${dur((lands / resRate) * 60)} @ ${f1(resRate)}</span></div>
@@ -1009,9 +1083,9 @@ function renderFlyLive() {
       <div class="gauges">${L.map((t) => gauge(cfg, t, est.levels[t.id], onNow(t.id), parked.includes(t.id))).join('')}<div class="mid">${cfg.both ? bothButton(est.active === P.BOTH) : ''}</div>${C.map((t) => gauge(cfg, t, est.levels[t.id], onNow(t.id), parked.includes(t.id))).join('')}${C.length ? '<div class="mid"></div>' : ''}${R.map((t) => gauge(cfg, t, est.levels[t.id], onNow(t.id), parked.includes(t.id))).join('')}</div>
     </div>
     <div class="sides"><div><span class="mut">Left</span><span class="v">${f1(SL)}</span></div><div class="tot" style="align-items:center"><span class="mut">Total</span><span class="v">${f1(est.total)}</span></div><div style="align-items:flex-end"><span class="mut">Right</span><span class="v">${f1(SR)}</span></div></div>
-    <div class="mut small" style="text-align:center;margin-top:10px;line-height:1.4">Imbalance ${f1(Math.abs(imb))} gal${Math.abs(imb) > 0.4 ? ` (${imb < 0 ? 'left' : 'right'} light)` : ''} · limit ${cfg.rules.imbalance.gal} · dashed line = ${cfg.rules.floor.gal} gal floor</div>
-    <div class="row between" style="margin-top:6px;gap:10px"><span class="mut small">Tap a tank to record a switch to it</span><button class="btn sm" data-act="openSheet" data-sheet="gauge">Log gauges</button></div>
-    <div class="stack" style="margin-top:14px">${landedCard}${next}${burnCard}${dest}</div>`;
+    <div class="mut small" style="text-align:center;margin-top:10px;line-height:1.4">Imbalance ${f1(Math.abs(imb))} gal${Math.abs(imb) > 0.4 ? ` (${imb < 0 ? 'left' : 'right'} light)` : ''} · limit ${cfg.rules.imbalance.gal} · dashed line = ${cfg.rules.floor.gal} gal floor${tipHold > 0.05 ? ` · ${f1(tipHold)} in tips, not pumped` : ''}</div>
+    <div class="row between" style="margin-top:6px;gap:10px"><span class="mut small">Tap a tank to record a switch to it${hasPumps(f) ? ', or a tip to log its pump' : ''}</span><button class="btn sm" data-act="openSheet" data-sheet="gauge">Log gauges</button></div>
+    <div class="stack" style="margin-top:14px">${landedCard}${next}${pumpCard}${burnCard}${dest}</div>`;
 }
 
 // =====================================================================
@@ -1032,7 +1106,7 @@ function openSheet(name, data = {}) {
     const est = P.estimate(f, f.cfg, t);
     const legs = planAbs(f);
     const nextLeg = legs.find((l) => l.end > t && l.tank !== est.active);
-    Object.assign(sd, { at: toField(t), tank: data.tank || nextLeg?.tank || f.cfg.tanks.find((x) => x.id !== est.active)?.id, rebuild: true, planned: nextLeg || null });
+    Object.assign(sd, { at: toField(t), tank: data.tank || nextLeg?.tank || P.selectable(f.cfg).find((x) => x.id !== est.active)?.id, rebuild: true, planned: nextLeg || null });
   }
   if (name === 'start') Object.assign(sd, { tmode: 'timer', at: '', atStamp: t, tank: f.plan.legs[0]?.tank || f.cfg.startTank, sofar: 'plan', rows: [], used: '' });
   if (name === 'check') Object.assign(sd, { at: toField(t), used: '', gph: '', rebuild: true });
@@ -1042,6 +1116,7 @@ function openSheet(name, data = {}) {
   if (name === 'shutdown') Object.assign(sd, { at: toField(f.freezeAt || t), used: '' });
   if (name === 'climb') Object.assign(sd, { at: toField(t), len: '', gph: String(f.climbGph || f.cfg.burn.climbGph), rebuild: true });
   if (name === 'level') Object.assign(sd, { at: toField(t), rebuild: true });
+  if (name === 'pump') Object.assign(sd, { at: toField(t), rebuild: true, on: data.on !== false, tanks: data.tanks || [] });
   if (name === 'descent') { const prev = f.events.filter((e) => e.type === 'descent' && e.at <= t).sort((a, b) => a.at - b.at).pop(); Object.assign(sd, { at: toField(t), gph: String(prev ? prev.gph : P.descentGphOf(f)), rebuild: true }); }
   if (name === 'landed') {
     // Austin often taps Landed after taxi-in, so start from the expected landing (last ETE update or
@@ -1069,7 +1144,7 @@ function renderSheet() {
     return;
   }
   const f = sheetFlight();
-  const body = { gauge: sheetGauge, burn: sheetBurn, edit: sheetEdit, switch: sheetSwitch, start: sheetStart, climb: sheetClimb, level: sheetLevel, check: sheetCheck, ete: sheetEte, shutdown: sheetShutdown, descent: sheetDescent, landed: sheetLanded }[ui.sheet];
+  const body = { gauge: sheetGauge, burn: sheetBurn, edit: sheetEdit, switch: sheetSwitch, start: sheetStart, climb: sheetClimb, level: sheetLevel, check: sheetCheck, ete: sheetEte, shutdown: sheetShutdown, descent: sheetDescent, landed: sheetLanded, pump: sheetPump }[ui.sheet];
   if (!body || !f) { ui.sheet = null; host.innerHTML = ''; return; }
   const [title, inner] = body(f);
   host.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
@@ -1211,7 +1286,7 @@ function sheetEte(f) {
     <button class="btn primary block" data-act="saveEte">Save &amp; rebuild plan</button>`];
 }
 
-const EV_LABEL = { gauge: 'Gauges', burn: 'Cruise burn', takeoff: 'Takeoff', engine: 'Taxi', switch: 'Switch', climb: 'Climb', level: 'Level off', check: 'Fuel check', ete: 'ETE update', shutdown: 'Shutdown', reactivate: 'Reactivation', note: 'Note', park: 'Tank done', unpark: 'Tank back in use', descent: 'Descent', landing: 'Landing' };
+const EV_LABEL = { gauge: 'Gauges', burn: 'Cruise burn', takeoff: 'Takeoff', engine: 'Taxi', switch: 'Switch', climb: 'Climb', level: 'Level off', check: 'Fuel check', ete: 'ETE update', shutdown: 'Shutdown', reactivate: 'Reactivation', note: 'Note', park: 'Tank done', unpark: 'Tank back in use', descent: 'Descent', landing: 'Landing', pump: 'Tip pump' };
 
 function sheetEdit(f) {
   const k = ui.sd.kind, isNew = ui.sd.i < 0;
@@ -1252,7 +1327,7 @@ function openEdit(f, i, kind) {
   ui.sd = { fid: f.id, i, eid: i >= 0 ? e.id : null, kind: e.type, tmode, enteredAt: now(), atStamp: now() };
   ui.sd.at = e.type === 'takeoff' ? hm(e.at) : (tmode === 'timer' ? durS(timerAt(f, e.at)) : hm(e.at));
   Object.assign(ui.sd, {
-    tank: e.tank || f.cfg.tanks[0].id,
+    tank: e.tank || P.selectable(f.cfg)[0].id,
     len: e.until ? dur((e.until - e.at) / MIN) : '',
     gph: String(e.gph || (e.type === 'burn' ? P.cruiseRateAt(f, e.at) : e.type === 'descent' ? P.descentGphOf(f) : f.climbGph || f.cfg.burn.climbGph)),
     allScope: e.scope === 'all',
@@ -1394,6 +1469,17 @@ function sheetLevel(f) {
     <div id="sheetPreview"></div>
     <label class="check"><input type="checkbox" data-sd="rebuild" ${ui.sd.rebuild ? 'checked' : ''}>Rebuild rest of plan</label>
     <button class="btn primary block" data-act="saveLevel">Save</button>`];
+}
+
+// Tip pumps (types with pumped tanks): log a pump turned on or off. Any tips can be picked.
+function sheetPump(f) {
+  const est = P.estimate(f, f.cfg, now());
+  const tips = P.pumpedTanks(f.cfg);
+  return [ui.sd.on ? 'Tip pumps on' : 'Tip pumps off', `${timeField('sd-at', ui.sd.on ? 'Turned on at' : 'Turned off at')}
+    <div class="field"><label>${ui.sd.on ? 'Pumps turned on' : 'Pumps turned off'}</label><div class="tankpick">${tips.map((t) => `<button data-act="sdPumpTank" data-tank="${esc(t.id)}" class="${ui.sd.tanks.includes(t.id) ? 'sel' : ''}" aria-pressed="${ui.sd.tanks.includes(t.id)}"><span class="t">${esc(t.id)}</span><span class="s">${f1(est.levels[t.id])} → ${esc(t.transfer.into)}${est.pumping.includes(t.id) ? ' · on' : ''}</span></button>`).join('')}</div></div>
+    <div id="sheetPreview"></div>
+    <label class="check"><input type="checkbox" data-sd="rebuild" ${ui.sd.rebuild ? 'checked' : ''}>Rebuild rest of plan</label>
+    <button class="btn primary block" data-act="savePump">Save</button>`];
 }
 
 function sheetShutdown(f) {
@@ -1540,7 +1626,7 @@ function renderSheetPreview() {
     const pe = $('#sd-ete'), pf = $('#sd-fuel');
     if (pe) pe.placeholder = dur(cur.ete);
     if (pf) pf.placeholder = f1(cur.fuel);
-    const aboveFloors = f.cfg.tanks.reduce((a, x) => a + Math.max(0, est.levels[x.id] - f.cfg.rules.floor.gal), 0);
+    const aboveFloors = f.cfg.tanks.reduce((a, x) => a + Math.max(0, est.levels[x.id] - (P.isPumped(x) ? 0 : f.cfg.rules.floor.gal)), 0);
     let html = `<div class="kv"><span class="mut">Aboard (est.)</span><span class="v">${f1(est.total)} · ${f1(aboveFloors)} above floors</span></div>`;
     if (isFinite(ete) && ete > 0) {
       const rate = gph > 0 ? gph : P.cruiseRateAt(f, t);
@@ -1666,6 +1752,14 @@ function saveSheet(kind) {
     f.events.push({ type: 'burn', at: all ? now() : t, enteredAt, gph: g, scope: all ? 'all' : undefined });
     later = [Math.max(t, now()), 'cruise burn'];
     msg = all ? `Whole cruise set to ${f1(g)} gph` : `Cruise ${f1(g)} gph from ${fmtTimer(timerAt(f, t))}`;
+  }
+  if (kind === 'pump') {
+    const tanks = ui.sd.tanks.filter((id) => P.pumpedTanks(f.cfg).some((x) => x.id === id));
+    if (!tanks.length) return toast('Pick a tip');
+    const at = t > now() && t - now() < 1000 ? now() : t;
+    f.events.push({ type: 'pump', tanks, on: !!ui.sd.on, at, enteredAt });
+    if (ui.sd.rebuild) later = [Math.max(t, now()), ui.sd.on ? 'tip pumps on' : 'tip pumps off'];
+    msg = `${tipsTxt(tanks)} ${ui.sd.on ? 'on' : 'off'} at ${fmtTimer(timerAt(f, at))}`;
   }
   if (kind === 'level') {
     f.events.push({ type: 'level', at: t, enteredAt });
@@ -2096,7 +2190,8 @@ function viewFlightDetail(f) {
     descent: `Descent @ ${f1(e.gph)} gph${e.until ? ` for ${dur((e.until - e.at) / MIN)}` : ''}`,
     landing: 'Landed',
     park: `Done with ${e.tank}${e.level != null ? ` (left at ${f1(e.level)} calc.)` : ''}`,
-    unpark: `${e.tank} back in use`
+    unpark: `${e.tank} back in use`,
+    pump: `${(e.tanks || []).join(' + ')} pump${(e.tanks || []).length > 1 ? 's' : ''} ${e.on ? 'on' : 'off'}`
   }[e.type] || e.type);
   const evs = f.events.map((e, i) => ({ ...e, i })).sort((a, b) => a.at - b.at);
   const editable = !!f.engineStart;
@@ -2294,9 +2389,44 @@ function viewTail(tail) {
     <div class="card"><h2>Tank capacities (usable gal)</h2><div class="ovr">${cfg.tanks.map((t) => `<label for="cap-${t.id}" class="${ov.capacities?.[t.id] ? '' : 'mut'}">${esc(t.name)} (${esc(t.id)})</label><input id="cap-${t.id}" class="mono" data-cap="${esc(t.id)}" value="${ov.capacities?.[t.id] ?? ''}" placeholder="${type.tanks.find((x) => x.id === t.id).capacity}" inputmode="decimal">`).join('')}</div></div>
     <div class="card"><h2>Fueling</h2><div class="ovr">${cfg.tanks.filter((t) => type.tanks.find((x) => x.id === t.id).tabGal > 0 || ov.tabs?.[t.id]).map((t) => `<label for="tab-${t.id}" class="${ov.tabs?.[t.id] ? '' : 'mut'}">${esc(t.name)} tabs (gal)${ov.tabs?.[t.id] ? ' •' : ''}</label><input id="tab-${t.id}" class="mono" data-tab="${esc(t.id)}" value="${ov.tabs?.[t.id] ?? ''}" placeholder="${type.tanks.find((x) => x.id === t.id).tabGal ?? ''}" inputmode="decimal">`).join('')}</div>
       <div class="mut small">Fill order: ${esc(cfg.fillOrder.join(' → '))} (from the aircraft type).</div></div>
+    ${P.hasPumped(type) ? pumpSettingsCard(type, tail, cfg) : ''}
     ${OVR_FIELDS.map(([title, fields]) => `<div class="card"><h2>${title}</h2><div class="ovr">${fields.map(fld).join('')}</div>${title === 'Reserve' ? `<div class="mut small">= ${f1(P.reserveGal(cfg))} gal (${dur(cfg.rules.reserve.min)} @ ${f1(P.reserveGph(cfg))} gph)</div>` : ''}</div>`).join('')}
     <div class="row"><button class="btn grow" data-act="exportTail" data-tail="${esc(tail.tail)}">Share tail setup</button><button class="btn danger grow" data-act="deleteTail" data-tail="${esc(tail.tail)}">Remove</button></div>
   </div>`;
+}
+
+// Tip pumps (only for types with pumped tanks): when to remind the pilot to turn them on.
+function pumpSettingsCard(type, tail, cfg) {
+  const pc = P.pumpCfg(cfg);
+  const own = tail.overrides?.pumps || {};
+  const tips = P.pumpedTanks(cfg);
+  const seg = (path, v, label, cur) => `<button class="${cur ? 'on' : ''}" aria-pressed="${cur}" data-act="setPumpOv" data-path="${path}" data-v="${v}">${label}</button>`;
+  const lbl = (k, text) => `<label for="pu-${k}" class="${own[k] != null ? '' : 'mut'}">${text}${own[k] != null ? ' •' : ''}</label>`;
+  return `<div class="card" data-pumpsettings><h2>Tip pumps</h2>
+    <div class="mut small">${tips.map((t) => `${esc(t.id)} is pumped into ${esc(t.transfer.into)}`).join(', ')}. Burnplan reminds you to turn the pumps on, and off again when a tip should be empty or a main is full.</div>
+    <div class="lbl">Remind me to turn them on</div>
+    <div class="seg" role="group" aria-label="Pump reminder">${seg('trigger', 'room', 'Main has room', pc.trigger === 'room')}${seg('trigger', 'level', 'Main level', pc.trigger === 'level')}${seg('trigger', 'time', 'Timer time', pc.trigger === 'time')}</div>
+    <div class="mut small">${{ room: `When each main is down to its capacity minus what's in its tip, less ${f1(pc.margin)} gal, so the whole tip fits.`, level: `When the main is down to ${f1(pc.level)} gal.`, time: `At ${fmtTimer(pc.timeMin)} on the flight timer, or earlier if the mains would reach the floor first.` }[pc.trigger]}</div>
+    <div class="ovr">
+      ${pc.trigger === 'level' ? `${lbl('level', 'Main level (gal)')}<input id="pu-level" class="mono" data-pumpov="level" value="${own.level ?? ''}" placeholder="${type.pumps?.level ?? P.PUMP_DEFAULTS.level}" inputmode="decimal">` : ''}
+      ${pc.trigger === 'time' ? `${lbl('timeMin', 'Flight timer')}<input id="pu-timeMin" class="mono" data-fmt="hms" data-pumpov="timeMin" value="${own.timeMin != null ? durS(own.timeMin) : ''}" placeholder="${durS(type.pumps?.timeMin ?? P.PUMP_DEFAULTS.timeMin)}" inputmode="numeric">` : ''}
+      ${pc.trigger === 'room' ? `${lbl('margin', 'Room to leave (gal)')}<input id="pu-margin" class="mono" data-pumpov="margin" value="${own.margin ?? ''}" placeholder="${type.pumps?.margin ?? P.PUMP_DEFAULTS.margin}" inputmode="decimal">` : ''}
+      ${lbl('gph', 'Pump rate, each (gph)')}<input id="pu-gph" class="mono" data-pumpov="gph" value="${own.gph ?? ''}" placeholder="${type.pumps?.gph ?? P.PUMP_DEFAULTS.gph}" inputmode="decimal">
+    </div>
+    <div class="seg" role="group" aria-label="Tips together or each side">${seg('together', 'true', 'Both tips together', pc.together)}${seg('together', 'false', 'Each side on its own', !pc.together)}</div>
+  </div>`;
+}
+
+// Pump settings changed: the current flight (draft or active) uses them from the next rebuild, like a
+// floor change. No plan version is made by the change itself.
+function applyPumpsToFlight(tailId) {
+  const f = activeFlight();
+  if (!f || f.tail !== tailId || f.status === 'closed' || !P.hasPumped(f.cfg)) return;
+  const pumps = cfgForTail(tailId)?.pumps;
+  if (!pumps || JSON.stringify(pumps) === JSON.stringify(f.cfg.pumps)) return;
+  f.cfg.pumps = { ...pumps };
+  persist();
+  toast('Current flight uses the new pump settings from the next rebuild.', 4000);
 }
 
 function viewTypeEditor(id) {
@@ -2320,6 +2450,7 @@ function viewTypeEditor(id) {
       </div>
       ${t.builtin ? '' : '<button class="btn sm" data-act="addTank">+ Add tank</button>'}
       ${t.tanks.map((k, i) => `<label class="check"><input type="checkbox" data-tk="${i}.takeoffLanding" ${k.takeoffLanding !== false ? 'checked' : ''} ${ro}>${esc(k.id)} approved for takeoff &amp; landing</label>`).join('')}
+      <div class="field"><label>Feeds (a pumped tank's fuel is pumped into another tank; it's never on the selector or in the burn order)</label><div class="grid2">${t.tanks.map((k, i) => `<div class="field"><label for="tf-${i}">${esc(k.id)}</label><select id="tf-${i}" data-tk="${i}.transfer" ${ro}><option value="">Engine</option>${t.tanks.filter((o) => o.id !== k.id && !P.isPumped(o)).map((o) => `<option value="${esc(o.id)}" ${k.transfer?.into === o.id ? 'selected' : ''}>Pumped into ${esc(o.id)}</option>`).join('')}</select></div>`).join('')}</div></div>
     </div>
     <div class="card"><h2>Switching pattern</h2>
       <div class="field"><label for="ty-fill">Fill order (POH)</label><input id="ty-fill" class="mono" data-ty="fillOrder" value="${esc((t.fillOrder || t.tanks.map((k) => k.id)).join(', '))}" ${ro}></div>
@@ -2467,6 +2598,8 @@ const actions = {
     const f = activeFlight();
     if (!f || f.status !== 'active') return toast('Start the flight first');
     const est = P.estimate(f, f.cfg, now());
+    const tip = P.pumpedTanks(f.cfg).find((t) => t.id === el.dataset.tank);
+    if (tip) return openSheet('pump', { on: !est.pumping.includes(tip.id), tanks: [tip.id] });
     if (el.dataset.tank === est.active) return toast(`Already on ${est.active}. To stop using it, switch first, or use the tank buttons on the Plan page.`);
     openSheet('switch', { tank: el.dataset.tank });
   },
@@ -2555,6 +2688,11 @@ const actions = {
   saveStart: () => saveSheet('start'),
   saveClimb: () => saveSheet('climb'),
   saveLevel: () => saveSheet('level'),
+  savePump: () => saveSheet('pump'),
+  setPumpOv(el) { const tid = decodeURIComponent(ui.sub); setOverride(tid, 'pumps.' + el.dataset.path, el.dataset.v); applyPumpsToFlight(tid); render(); },
+  sdPumpTank(el) { const id = el.dataset.tank; ui.sd.tanks = ui.sd.tanks.includes(id) ? ui.sd.tanks.filter((x) => x !== id) : [...ui.sd.tanks, id]; renderSheet(); },
+  pumpSheet(el) { const tanks = (el.dataset.tanks || '').split(',').filter(Boolean); openSheet('pump', { on: el.dataset.on !== 'off', tanks }); },
+  alertPump() { const a = ui.alert; ui.alert = null; ui.viewTime = null; renderAlert(); go('fly'); openSheet('pump', { on: a?.on !== false, tanks: a?.tanks || [] }); },
   saveDescent: () => saveSheet('descent'),
   saveLanded: () => saveSheet('landed'),
   saveBurn: () => saveSheet('burn'),
@@ -2818,6 +2956,16 @@ function onField(ev, committed) {
     render();
     return;
   }
+  if (el.dataset.pumpov) {
+    const tid = decodeURIComponent(ui.sub), k = el.dataset.pumpov, raw = el.value.trim();
+    if (!committed) return;
+    let v = raw === '' ? '' : k === 'timeMin' ? P.parseDur(raw) : num(raw);
+    if (v !== '' && !(isFinite(v) && v >= 0)) { toast(k === 'timeMin' ? 'Enter the flight timer as h:mm:ss' : 'Enter a number'); return; }
+    const cfg = cfgForTail(tid);
+    if (k === 'level' && v !== '' && v <= cfg.rules.floor.gal) { toast(`Pick a level above the ${cfg.rules.floor.gal} gal floor`); render(); return; }
+    if (k === 'gph' && v !== '' && !(v > 0)) { toast('Enter the pump rate in gph'); return; }
+    setOverride(tid, 'pumps.' + k, v === '' ? '' : String(v)); applyPumpsToFlight(tid); render(); return;
+  }
   if (el.dataset.ovr) { const tid = decodeURIComponent(ui.sub); setOverride(tid, el.dataset.ovr, el.value.trim()); if (committed && el.dataset.ovr.startsWith('rules.floor')) applyFloorToFlight(tid); render(); return; }
   if (el.dataset.tab) {
     const tail = state.tails[decodeURIComponent(ui.sub)];
@@ -2846,7 +2994,13 @@ function onField(ev, committed) {
       let v = el.type === 'checkbox' ? el.checked : el.value;
       if (k === 'capacity') v = num(v) || tank.capacity;
       if (k === 'tabGal') v = num(v) > 0 ? num(v) : undefined;
-      if (k === 'id') { v = String(v).trim().toUpperCase() || old; t.groups.forEach((g) => { if (g.left === old) g.left = v; if (g.right === old) g.right = v; }); if (t.startTank === old) t.startTank = v; if (t.both) t.both = t.both.map((id) => (id === old ? v : id)); }
+      if (k === 'id') { v = String(v).trim().toUpperCase() || old; t.groups.forEach((g) => { if (g.left === old) g.left = v; if (g.right === old) g.right = v; }); if (t.startTank === old) t.startTank = v; if (t.both) t.both = t.both.map((id) => (id === old ? v : id)); t.tanks.forEach((o) => { if (o.transfer?.into === old) o.transfer.into = v; }); }
+      if (k === 'transfer') {
+        if (v) { tank.transfer = { into: v }; tank.takeoffLanding = false; t.pumps = { ...P.PUMP_DEFAULTS, ...(t.pumps || {}) }; t.groups = t.groups.filter((g) => g.left !== old && g.right !== old); }
+        else delete tank.transfer;
+        if (!t.tanks.some(P.isPumped)) delete t.pumps;
+        return;
+      }
       tank[k] = v;
     });
     render(); return;

@@ -61,7 +61,7 @@ On every user-visible change, bump **both** `APP_VERSION` in `js/app.js` and `VE
 ### Built-in types
 
 - `pa32` is Austin's airplane. Don't change its id or values when touching other types.
-- The other built-ins (Cessna 172/182/206H/210, PA-28 Warrior/Archer/Arrow, Saratoga, A36, SR22, M20J) are made by `twoTank()` from typical POH values Austin approved on 2026-10-25. They are typical numbers, not checked against each POH: imbalance limits are conventions (except the SR22's 10 gal), and the Saratoga and A36 tab levels were not verified. Floor is 4 gal hard and reserve 60 min on all of them. Finish side is unset (`finishSide: null`), and the minimum leg is 30 min.
+- The other built-ins (Cessna 172/182/206H/210, PA-28 Warrior/Archer/Arrow, Saratoga, A36, A36 + pumped tips, SR22, M20J) are made by `twoTank()` from typical POH values Austin approved on 2026-10-25. They are typical numbers, not checked against each POH: imbalance limits are conventions (except the SR22's 10 gal), and the Saratoga and A36 tab levels were not verified. Floor is 4 gal hard and reserve 60 min on all of them. Finish side is unset (`finishSide: null`), and the minimum leg is 30 min.
 - Adding a tail asks for the cruise gph, prefilled with the type's number. If it differs, it's saved as the tail override `burn.cruise`. This number sets the reserve and is the planning fallback when ForeFlight fuel is blank. It is never applied in flight.
 - Settings → Aircraft types has **Request an aircraft type**, which opens a prefilled GitHub issue form. It carries only the app version, never any flight or tail data.
 
@@ -71,6 +71,15 @@ On every user-visible change, bump **both** `APP_VERSION` in `js/app.js` and `VE
 - Burn on Both splits equally (`splitBurn`). In the estimate, if one tank runs dry the other keeps feeding. GI 275 corrections spread over whichever tanks actually burned.
 - Plans run on Both. During a rebuild while on a single tank, the plan stays on that tank only while it's the heavier side, then goes back to Both. On these types L and R are `takeoffLanding: false`, so a plan that takes off or lands on a single tank is flagged.
 - The UI shows Both only for these types: a BOTH button between the gauges, and BOTH in the tank pickers (`P.selectable(cfg)`). Every other type looks exactly as it did before.
+
+### Pumped tip tanks
+
+- A tank with `transfer: { into }` doesn't feed the engine: a pump moves its fuel into that tank. Built-in `be36-tips` (A36 + tips, LT/RT 20 gal into L/R, 15 gph per pump, approved by Austin 2026-11-04) is made by `twoTank({ tips })`. The plain `be36` stays as it was. Custom types set it per tank (type editor, "Feeds").
+- Pumped tanks are never selectable (`P.selectable`), never a leg or switch tank, never in `groups`, have no floor, and their fuel isn't landing fuel until pumped (`checkPlan` excludes them from `landing`; the Fly destination card subtracts tip fuel that's neither pumping nor in `plan.transfers`). Imbalance uses the whole wing (tips included).
+- `cfg.pumps` (`P.pumpCfg`, defaults `P.PUMP_DEFAULTS`): `gph`, `trigger` 'room' (main ≤ capacity − tip − `margin`, default) / 'level' (main ≤ `level`, must be above the floor) / 'time' (`timeMin` on the flight timer; the app converts with `pumpAtMin(f)`), `together` (one reminder for both tips, default). Per-tail override `tail.overrides.pumps` (Settings → tail → Tip pumps). Like a floor change, a pump-settings change updates the current flight's `f.cfg.pumps` and creates no plan version (`applyPumpsToFlight`); the next rebuild uses it.
+- Planning (`generatePlan`): with no pumped tanks it is exactly the old planner (`planLegs`); a check over every built-in type showed identical output. With tips holding fuel: phase A burns the mains until the trigger (`holdTo`; a time trigger the mains can't reach is moved earlier and flagged `early`), the tips' fuel is moved into the mains instantly at that time (only as much as fits; the rest gets a later 'room' transfer, `noRoom`/`later`), then the rest is planned. Planned transfers live in `plan.transfers` [{tanks, atMin, fuel, running?, early?, noRoom?, later?}] and are versioned with the plan (`planHistory`). `checkPlan(..., transfers)` applies them and returns `rows[i].pumps`.
+- Actual: event `pump` {tanks, on}. `estimate` moves fuel tip → main at `pumps.gph` while on, never past the main's capacity (counting what the engine takes from it) and never below empty; a transfer is not burn, so fuel used and GI 275 checks are unaffected. `est.pumping` lists pumps on. `P.pumpStatus` gives each tip's `offAt` (tip empty or main full). A rebuild with pumps on passes `pumpsOn` and treats their fuel as moved now. Pump entries follow the logged-events rules (ids, never moved by planning).
+- UI only on these types: the Fly pump card (`data-pumpcard`), tip gauges show PUMP and open the pump sheet when tapped, pump rows on the Plan page, and alerts (`checkPumpAlerts`): on at the planned transfer time, off at `offAt`, each once. Every other type looks exactly as before. `test/ui/tiptest.py` covers the flow and checks the PA-32 shows none of it.
 
 ### Logged events are fixed in time
 
@@ -142,13 +151,13 @@ A flight (`state.flights[id]`) stores:
 - Setup inputs: `eteMin`, `totalFuel`, `taxiMin`, climb, descent and taxi-in values, `startLevels`, and `profileInput` (what the user typed).
 - `segs`: the minutes-from-engine-start timeline.
 - `cfg`: a snapshot of the resolved config at creation.
-- `plan` and `planHistory`.
+- `plan` and `planHistory` (each may carry `transfers` on types with pumped tanks).
 - `engineStart` and `takeoff` timestamps, `timerFrom`, `tz`, `status` (draft/active/closed), `shutdown`, `freezeAt`.
 - `events[]`.
 
 A fueling (`state.fuelings[id]`) stores `tail`, `at`, `tz`, `airport`, `request` (full/tabs/amounts), `amounts`, `before`, `mode` ('tanks' default, or 'total'), `startReading` + `steps` (per tank) or `totalAdded` + optional `known` (total only), gauges and a note. Fuelings are not flight events.
 
-Leg and switch tanks are tank ids, or `BOTH` on types with a BOTH selector (use `P.tanksOf` / `P.feedLevel`, not `levels[tank]`). Event types: `engine`, `takeoff`, `climb` {gph, until, initial}, `level`, `descent` {gph, until?}, `landing`, `switch` {tank, catchup, planned}, `check` {used, gph, setsBurn}, `burn` {gph, scope 'all'?}, `ete` {eteMin, fuelToDest, gph, gphSet, divert, altFuel}, `shutdown`, `reactivate`, `gauge` {readings, note, phase}, `note`, `park` / `unpark` {tank}.
+Leg and switch tanks are tank ids, or `BOTH` on types with a BOTH selector (use `P.tanksOf` / `P.feedLevel`, not `levels[tank]`). Event types: `engine`, `takeoff`, `climb` {gph, until, initial}, `level`, `descent` {gph, until?}, `landing`, `switch` {tank, catchup, planned}, `check` {used, gph, setsBurn}, `burn` {gph, scope 'all'?}, `ete` {eteMin, fuelToDest, gph, gphSet, divert, altFuel}, `shutdown`, `reactivate`, `gauge` {readings, note, phase}, `note`, `park` / `unpark` {tank}, `pump` {tanks, on} (pumped tip tanks).
 
 `estimate(flight, cfg, T)` replays the events to get the levels at time T. It never burns a tank below empty, and it stops at shutdown or `freezeAt`. `remainingSegs(flight, T)` builds the rest of the timeline (and returns `landMin`) for rebuilds.
 

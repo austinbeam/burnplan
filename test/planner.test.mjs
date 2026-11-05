@@ -586,3 +586,107 @@ test('importing a flight or backup restores missing entries and never removes an
   assert.match(r2.summary, /1 missing entry restored/);
   assert.deepEqual(cur.flights.f1.events.map((e) => e.tank), ['LM'], 'import does not mutate the current state');
 });
+
+// ---- pumped tip tanks (A36 + tips) ------------------------------------------
+const tipsType = BUILTIN_TYPES.find((t) => t.id === 'be36-tips');
+const tipsFull = { LT: 20, L: 37, R: 37, RT: 20 };
+function tipPlan(pumps = {}, { eteMin = 300, levels = tipsFull, pumpAtMin } = {}) {
+  const cfg = P.resolveConfig(tipsType, { overrides: { pumps } });
+  const tl = P.buildTimeline(cfg, { taxiMin: 10, eteMin, totalFuel: 0 });
+  const req = P.reserveGal(cfg);
+  const g = P.generatePlan({ cfg, segs: tl.segments, startMin: 0, endMin: tl.blockMin, levels, requiredLanding: req, pumpAtMin });
+  const c = P.checkPlan({ cfg, segs: tl.segments, legs: g.legs, levels, startMin: 0, endMin: tl.blockMin, requiredLanding: req, transfers: g.transfers });
+  return { cfg, tl, g, c, req };
+}
+
+test('pumped tips: never on the selector or in a leg; direct-feed types have no pump config', () => {
+  const cfg = P.resolveConfig(tipsType);
+  assert.deepEqual(P.selectable(cfg).map((t) => t.id), ['L', 'R']);
+  assert.deepEqual(P.pumpedTanks(cfg).map((t) => t.id), ['LT', 'RT']);
+  for (const t of BUILTIN_TYPES.filter((x) => x.id !== 'be36-tips')) {
+    const c = P.resolveConfig(t, { overrides: { pumps: { gph: 9 } } });
+    assert.equal(P.hasPumped(c), false, t.id);
+    assert.equal(c.pumps, undefined, `${t.id} ignores a stray pump override`);
+  }
+  const { g } = tipPlan();
+  assert.ok(g.legs.every((l) => l.tank === 'L' || l.tank === 'R'));
+});
+
+test('pumped tips, "when the main has room": both pumps on once both mains have room for the tips', () => {
+  const { g, c, req } = tipPlan();
+  assert.equal(g.transfers.length, 1);
+  const tr = g.transfers[0];
+  assert.deepEqual(tr.tanks, ['LT', 'RT']);
+  // At that time each main is down to capacity - tip - 1 gal margin = 16 gal.
+  const row = c.rows.find((r) => r.startMin + r.min >= tr.atMin - 1e-6);
+  const before = c.rows.indexOf(row) > 0 ? c.rows[c.rows.indexOf(row) - 1].levels : tipsFull;
+  assert.ok(before.L >= 16 - 0.05 && before.R >= 16 - 0.05, 'mains never go below the trigger level before the pumps');
+  assert.ok(c.issues.every((i) => i.severity !== 'error'), JSON.stringify(c.issues));
+  assert.ok(Math.abs(c.landLevels.LT) < 0.05 && Math.abs(c.landLevels.RT) < 0.05, 'tips pumped dry');
+  assert.ok(c.landing >= req - 0.05);
+  assert.ok(c.rows.every((r) => Math.abs(r.imb) <= 10 + 0.05));
+});
+
+test('pumped tips: a short flight never reaches the trigger and plans no transfer; tip fuel is not landing fuel', () => {
+  const { g, c } = tipPlan({}, { eteMin: 60 });
+  assert.equal(g.transfers.length, 0);
+  assert.ok(c.issues.some((i) => i.rule === 'tips'));
+  assert.ok(Math.abs(c.landing - (c.landLevels.L + c.landLevels.R)) < 1e-9);
+});
+
+test('pumped tips: main-level and timer triggers, each side on its own, and the rest pumped later', () => {
+  const lvl = tipPlan({ trigger: 'level', level: 16, together: false });
+  assert.equal(lvl.g.transfers.length, 2);
+  assert.ok(lvl.g.transfers.every((t) => t.tanks.length === 1));
+  const tm = tipPlan({ trigger: 'time' }, { pumpAtMin: 70 });
+  assert.equal(tm.g.transfers[0].atMin, 70);
+  // At +70 the mains don't have room for all 20 gal: the rest is planned for later.
+  assert.ok(tm.g.transfers[0].noRoom);
+  assert.ok(tm.g.transfers.some((t) => t.later));
+  assert.ok(Math.abs(tm.c.landLevels.LT) < 0.05 && Math.abs(tm.c.landLevels.RT) < 0.05);
+  assert.ok(tm.c.issues.every((i) => i.severity !== 'error'), JSON.stringify(tm.c.issues));
+});
+
+test('pumped tips: a timer trigger later than the mains can carry is moved earlier, never below the floor', () => {
+  const { g, c, cfg } = tipPlan({ trigger: 'time' }, { levels: { LT: 20, L: 12, R: 12, RT: 20 }, pumpAtMin: 120 });
+  assert.ok(g.transfers[0].early);
+  assert.ok(g.transfers[0].atMin < 120);
+  assert.ok(c.rows.every((r) => r.levels.L >= cfg.rules.floor.gal - 0.05 && r.levels.R >= cfg.rules.floor.gal - 0.05));
+});
+
+test('pumped tips: estimate moves fuel while the pump is on, stops when the tip is empty or the main is full', () => {
+  const cfg = P.resolveConfig(tipsType);
+  const tl = P.buildTimeline(cfg, { taxiMin: 10, eteMin: 300, totalFuel: 0 });
+  const m = 60000, t0 = Date.UTC(2026, 10, 5, 15, 0);
+  const f = { engineStart: t0, takeoff: t0 + 10 * m, startLevels: { LT: 20, L: 20, R: 37, RT: 20 }, startTank: 'L', segs: tl.segments, cruiseGph: tl.cruiseGph, events: [] };
+  const total0 = P.estimate(f, cfg, t0).total;
+  f.events.push({ id: 'p1', type: 'pump', tanks: ['LT', 'RT'], on: true, at: t0 + 60 * m });
+  const e = P.estimate(f, cfg, t0 + 100 * m);
+  assert.deepEqual(e.pumping.sort(), ['LT', 'RT']);
+  // R is full and not burning: nothing moves into it.
+  assert.ok(Math.abs(e.levels.RT - 20) < 1e-6 && Math.abs(e.levels.R - 37) < 1e-6);
+  // 40 min at 15 gph = 10 gal out of LT into L.
+  assert.ok(Math.abs(e.levels.LT - 10) < 1e-6);
+  // Transfers aren't burn: total and used are unchanged by them.
+  assert.ok(Math.abs(total0 - e.total - e.used) < 1e-6);
+  const e2 = P.estimate(f, cfg, t0 + 200 * m);
+  assert.ok(Math.abs(e2.levels.LT) < 1e-6, 'tip empties and stays empty');
+  const st = P.pumpStatus(f, cfg, t0 + 100 * m, e);
+  const lt = st.find((s) => s.tank === 'LT'), rt = st.find((s) => s.tank === 'RT');
+  assert.equal(lt.offWhy, 'empty');
+  assert.ok(Math.abs(lt.emptyAt - (t0 + 140 * m)) < 1000);
+  assert.equal(rt.offWhy, 'full');
+  f.events.push({ id: 'p2', type: 'pump', tanks: ['LT', 'RT'], on: false, at: t0 + 110 * m });
+  const e3 = P.estimate(f, cfg, t0 + 150 * m);
+  assert.deepEqual(e3.pumping, []);
+  assert.ok(Math.abs(e3.levels.LT - 7.5) < 1e-6);
+});
+
+test('pumped tips: a rebuild with the pumps running counts their fuel as moved now', () => {
+  const cfg = P.resolveConfig(tipsType);
+  const tl = P.buildTimeline(cfg, { taxiMin: 10, eteMin: 300, totalFuel: 0 });
+  const levels = { LT: 12, L: 14, R: 16, RT: 20 };
+  const g = P.generatePlan({ cfg, segs: tl.segments, startMin: 150, endMin: tl.blockMin, levels, currentTank: 'L', requiredLanding: P.reserveGal(cfg), pumpsOn: ['LT', 'RT'] });
+  assert.ok(g.transfers[0].running);
+  assert.equal(g.transfers[0].atMin, 150);
+});

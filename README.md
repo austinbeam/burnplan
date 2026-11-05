@@ -31,7 +31,7 @@ Updates download on their own the next time you open the app with a connection. 
 
 On first open Burnplan asks for your aircraft.
 
-1. Pick the **type**. Built-in types include the PA-32 (mains and tips), Cessna 172, 182, 206H and 210, PA-28 Warrior, Archer and Arrow, Saratoga, A36 Bonanza, SR22 and M20J.
+1. Pick the **type**. Built-in types include the PA-32 (mains and tips), Cessna 172, 182, 206H and 210, PA-28 Warrior, Archer and Arrow, Saratoga, A36 Bonanza (with or without pumped tip tanks), SR22 and M20J.
 2. Enter the **tail number**.
 3. Confirm the **cruise fuel burn** (gph). It's prefilled from the type. Change it if your airplane burns differently.
 
@@ -59,6 +59,18 @@ You can edit any leg: change the tank, the minutes, or the gallons the tank shou
 
 On types with a BOTH selector position (the 172, 182 and 206H) the plan runs on Both, and Both appears as a choice in the tank pickers.
 
+### Pumped tip tanks
+
+On a type whose tips are pumped into the mains (the **A36 Bonanza + pumped tip tanks**), the tips are never on the fuel selector and never a plan leg. The plan burns the mains down to the point where the pumps should go on, and shows that time as a "Tip pumps on" line under the leg it falls in. On the Fly page a **tip pumps** card shows when to turn them on, and while they run, how much is left and when to turn them off. You get an alert at both times. Tap **Pumps on** / **Pumps off** (or tap a tip gauge) to log it; like every entry, you can backdate it.
+
+Under **Settings → Your aircraft** (tap the tail), **Tip pumps** chooses when you're reminded to turn them on:
+
+- **Main has room** (default): when each main has room for the whole tip, plus 1 gal.
+- **Main level**: when the main is down to a level you pick (above the floor).
+- **Timer time**: at a flight timer reading, or earlier if the mains would reach the floor first.
+
+And whether both tips go on together (default) or each side on its own, plus the pump rate (15 gph per pump by default). If a main would fill before its tip is empty, the plan says so, the alert tells you to turn that pump off, and the rest is planned for later. Fuel still in a tip that isn't planned to be pumped doesn't count as landing fuel.
+
 ## In flight
 
 Tap **Start flight** on the Plan page. Enter the flight timer reading (h:mm:ss, colons are added for you). By default the timer reads 0:00:00 at **takeoff**, like a GTX 345. You can change that to engine start in **Settings → Flight timer**.
@@ -75,6 +87,7 @@ Record things as they happen. Every entry asks for the time it happened, so you 
 | Button | Use it when |
 | --- | --- |
 | **Record switch** (or tap a tank) | You switch tanks. |
+| **Pumps on** / **Pumps off** (or tap a tip) | You turn the tip pumps on or off (pumped tip tanks only). |
 | **Climb** / **Level off** | You start or finish a climb. Climbs are flown on one tank. |
 | **Descend** / **Level off** | You start a descent, including stepped descents with their own burn rates. |
 | **GI 275** | You read fuel used from the engine monitor (see below). |

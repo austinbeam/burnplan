@@ -5,6 +5,7 @@ export const TOL = 0.05; // gal tolerance for rule checks
 const MS_MIN = 60000;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const f1n = (v) => (Math.round(v * 10) / 10).toFixed(1);
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
 export function deepMerge(target, src) {
@@ -22,7 +23,7 @@ export function deepMerge(target, src) {
 export function resolveConfig(type, tail, flightOverrides) {
   const cfg = JSON.parse(JSON.stringify(type));
   const ov = (tail && tail.overrides) || {};
-  deepMerge(cfg, { burn: ov.burn, rules: ov.rules, alerts: ov.alerts, landing: ov.landing, idleHours: ov.idleHours });
+  deepMerge(cfg, { burn: ov.burn, rules: ov.rules, alerts: ov.alerts, landing: ov.landing, idleHours: ov.idleHours, ...(cfg.pumps ? { pumps: ov.pumps } : {}) });
   if (ov.capacities) for (const t of cfg.tanks) if (ov.capacities[t.id] > 0) t.capacity = +ov.capacities[t.id];
   if (ov.tabs) for (const t of cfg.tanks) if (ov.tabs[t.id] > 0) t.tabGal = +ov.tabs[t.id];
   if (!cfg.fillOrder) cfg.fillOrder = cfg.tanks.map((t) => t.id);
@@ -37,10 +38,47 @@ export function tankMap(cfg) { return Object.fromEntries(cfg.tanks.map((t) => [t
 export const BOTH = 'BOTH';
 export const tanksOf = (cfg, id) => (id === BOTH && cfg.both ? cfg.both : [id]);
 // What the pilot can select: the tanks, plus Both (between the left and right tanks) when the type has it.
+// Pumped (indirect) tanks are never on the selector.
 export function selectable(cfg) {
-  if (!cfg.both) return cfg.tanks;
-  const left = cfg.tanks.filter((t) => t.side === 'L');
-  return [...left, { id: BOTH, name: 'Both', side: 'C', spot: 'center', capacity: cfg.both.reduce((a, id) => a + tankMap(cfg)[id].capacity, 0), takeoffLanding: true, both: true }, ...cfg.tanks.filter((t) => t.side !== 'L')];
+  const feed = cfg.tanks.filter((t) => !isPumped(t));
+  if (!cfg.both) return feed;
+  const left = feed.filter((t) => t.side === 'L');
+  return [...left, { id: BOTH, name: 'Both', side: 'C', spot: 'center', capacity: cfg.both.reduce((a, id) => a + tankMap(cfg)[id].capacity, 0), takeoffLanding: true, both: true }, ...feed.filter((t) => t.side !== 'L')];
+}
+
+// ---- pumped (indirect) tanks ------------------------------------------------
+// A tank with transfer: { into } doesn't feed the engine: an electric pump moves its fuel into
+// another tank (e.g. A36 tip tanks into the mains). It is never a plan leg or a switch tank.
+// cfg.pumps: gph (per pump), trigger 'room' | 'level' | 'time', level (gal in the main), timeMin
+// (flight-timer minutes), together (one reminder for all tips), margin (gal left free with 'room').
+export const isPumped = (t) => !!(t && t.transfer && t.transfer.into);
+export const pumpedTanks = (cfg) => cfg.tanks.filter(isPumped);
+export const hasPumped = (cfg) => cfg.tanks.some(isPumped);
+export const PUMP_DEFAULTS = { gph: 15, trigger: 'room', level: 20, timeMin: 60, together: true, margin: 1 };
+export const pumpCfg = (cfg) => ({ ...PUMP_DEFAULTS, ...(cfg.pumps || {}) });
+
+// Tanks whose transfer pump is on at ms (from logged pump entries).
+export function pumpsOn(flight, ms = Infinity) {
+  const on = new Set();
+  for (const e of [...(flight.events || [])].sort((a, b) => a.at - b.at)) {
+    if (e.at > ms) break;
+    if (e.type === 'pump') for (const id of e.tanks || []) { if (e.on) on.add(id); else on.delete(id); }
+  }
+  return [...on];
+}
+
+// Move pumped tanks' fuel into their receiving tanks now, as far as there is room. Mutates lv.
+function moveTips(cfg, lv, ids) {
+  const tm = tankMap(cfg);
+  const moved = {};
+  let left = 0;
+  for (const id of ids) {
+    const into = tm[id].transfer.into;
+    const mv = clamp(Math.min(lv[id], tm[into].capacity - lv[into]), 0, Infinity);
+    lv[id] -= mv; lv[into] += mv; moved[id] = mv;
+    if (lv[id] > TOL) left += lv[id];
+  }
+  return { moved, left };
 }
 export const feedLevel = (cfg, levels, id) => tanksOf(cfg, id).reduce((a, k) => a + (levels[k] ?? 0), 0);
 // Split a burn over the tanks a selector position feeds from: equal shares, and with `cap` a tank
@@ -165,15 +203,19 @@ export function timeForFuel(segs, t0, fuel) {
 // imbalance band or the tank reaches its planned minimum (floor + any reserve hold).
 // switchFrom: the tank of a kept (locked) leg that ends at startMin; the new plan starts by switching
 // off it (to the other side of its group) instead of continuing on it.
-export function generatePlan({ cfg, segs, startMin = 0, endMin, levels, currentTank = null, requiredLanding = 0, parked = [], switchFrom = null }) {
+// holdTo: { tankId: gal } keeps a tank at or above that level (used to stop the mains where the tip
+// pumps are due). Pumped tanks never burn and don't count toward landing fuel here.
+function planLegs({ cfg, segs, startMin = 0, endMin, levels, currentTank = null, requiredLanding = 0, parked = [], switchFrom = null, holdTo = null }) {
   const tm = tankMap(cfg);
   const ids = cfg.tanks.map((t) => t.id);
   const floor = cfg.rules.floor.gal;
-  const live = ids.filter((id) => !parked.includes(id));
-  const parkedGal = ids.filter((id) => parked.includes(id)).reduce((a, id) => a + Math.max(0, levels[id]), 0);
+  const feeds = ids.filter((id) => !isPumped(tm[id]));
+  const live = feeds.filter((id) => !parked.includes(id));
+  const parkedGal = feeds.filter((id) => parked.includes(id)).reduce((a, id) => a + Math.max(0, levels[id]), 0);
   const extra = Math.max(0, requiredLanding - floor * live.length - parkedGal);
   const minLvl = {};
-  for (const id of ids) minLvl[id] = parked.includes(id) ? levels[id] : Math.min(levels[id], floor + extra / Math.max(1, live.length));
+  for (const id of ids) minLvl[id] = parked.includes(id) || isPumped(tm[id]) ? levels[id] : Math.min(levels[id], floor + extra / Math.max(1, live.length));
+  if (holdTo) for (const id in holdTo) if (id in minLvl && !parked.includes(id)) minLvl[id] = Math.min(levels[id], Math.max(minLvl[id], holdTo[id]));
   const lv = { ...levels };
   const usable = (id) => Math.max(0, lv[id] - minLvl[id]);
   const side = (id) => tm[id].side;
@@ -302,14 +344,104 @@ export function generatePlan({ cfg, segs, startMin = 0, endMin, levels, currentT
   return { legs, short, need, covered };
 }
 
+// Plan generation. Types without pumped tanks plan exactly as before. With pumped tanks still holding
+// fuel, the mains are burned until the pump trigger (room for the whole tip, a main level, or a timer
+// time), the tips' fuel is moved into the mains there (`transfers`), and the rest is planned from that.
+// pumpsOn: tanks whose pump is already running (their fuel counts as moved now). pumpAtMin: the 'time'
+// trigger in plan minutes (the caller converts from the flight timer).
+export function generatePlan(args) {
+  const { cfg } = args;
+  if (!hasPumped(cfg)) return planLegs(args);
+  const tm = tankMap(cfg);
+  const pc = pumpCfg(cfg);
+  const parked = args.parked || [];
+  const startMin = args.startMin ?? 0;
+  const levels = { ...args.levels };
+  const transfers = [];
+  const running = (args.pumpsOn || []).filter((id) => isPumped(tm[id]) && levels[id] > TOL);
+  if (running.length) {
+    const r = moveTips(cfg, levels, running);
+    transfers.push({ tanks: running, atMin: startMin, fuel: r.moved, running: true, ...(r.left > TOL ? { noRoom: true } : {}) });
+  }
+  const pend = pumpedTanks(cfg).filter((t) => !parked.includes(t.id) && !running.includes(t.id) && levels[t.id] > TOL).map((t) => t.id);
+  const plain = () => ({ ...planLegs({ ...args, levels }), transfers });
+  if (!pend.length) return plain();
+  let A, atMin, early = false;
+  if (pc.trigger === 'time') {
+    const at = Math.max(startMin, args.pumpAtMin ?? Infinity);
+    if (!(at < args.endMin)) return plain();
+    A = at > startMin ? planLegs({ ...args, levels, endMin: at, requiredLanding: 0 }) : { legs: [], short: { startMin } };
+    atMin = A.short ? A.short.startMin : at;
+    if (A.short && atMin < at - 0.5) early = true;
+  } else {
+    const holdTo = {};
+    const tipsInto = {};
+    for (const id of pend) { const into = tm[id].transfer.into; tipsInto[into] = (tipsInto[into] || 0) + levels[id]; }
+    for (const into in tipsInto) {
+      const thr = pc.trigger === 'level' ? +pc.level : tm[into].capacity - tipsInto[into] - (+pc.margin || 0);
+      holdTo[into] = Math.max(cfg.rules.floor.gal, thr);
+    }
+    A = planLegs({ ...args, levels, holdTo, requiredLanding: 0 });
+    if (!A.short) return plain(); // lands before the mains get down to the trigger
+    atMin = A.short.startMin;
+  }
+  // Levels at the end of phase A, and when each main last burned in it (per-side reminders).
+  const lv = { ...levels };
+  const lastOn = {};
+  for (const l of A.legs) {
+    applyBurn(lv, splitBurn(cfg, lv, l.tank, l.fuel));
+    for (const k of tanksOf(cfg, l.tank)) lastOn[k] = l.startMin + l.min;
+  }
+  const groupsOf = pc.together ? [pend] : pend.map((id) => [id]);
+  for (const g of groupsOf) {
+    const at = pc.together || pc.trigger === 'time' ? atMin : Math.min(atMin, lastOn[tm[g[0]].transfer.into] ?? atMin);
+    const r = moveTips(cfg, lv, g);
+    transfers.push({ tanks: g, atMin: at, fuel: r.moved, ...(early ? { early: true } : {}), ...(r.left > TOL ? { noRoom: true } : {}) });
+  }
+  const lastA = A.legs[A.legs.length - 1];
+  const bArgs = { ...args, levels: lv, startMin: atMin, currentTank: lastA ? lastA.tank : args.currentTank, switchFrom: lastA ? null : args.switchFrom, pumpsOn: [] };
+  // Whatever didn't fit is pumped later, once the main has room for it.
+  const rest = pend.filter((id) => lv[id] > 0.5);
+  const leftParked = pumpedTanks(cfg).map((t) => t.id).filter((id) => !rest.includes(id));
+  const B = rest.length && (A.legs.length || pc.trigger !== 'room')
+    ? generatePlan({ ...bArgs, cfg: { ...cfg, pumps: { ...pc, trigger: 'room' } }, parked: [...parked, ...leftParked.filter((id) => !parked.includes(id))] })
+    : planLegs(bArgs);
+  if (B.transfers) transfers.push(...B.transfers.map((x) => ({ ...x, later: true })));
+  const legs = A.legs.map((l) => ({ ...l }));
+  for (const l of B.legs) {
+    const prev = legs[legs.length - 1];
+    if (prev && prev.tank === l.tank && Math.abs(prev.startMin + prev.min - l.startMin) < 1e-6) { prev.min += l.min; prev.fuel += l.fuel; }
+    else legs.push({ ...l });
+  }
+  const need = fuelBetween(args.segs, startMin, args.endMin);
+  return { legs, short: B.short, need, covered: need - (B.short ? B.short.fuel : 0), transfers };
+}
+
 // ---- rule checks ----------------------------------------------------------
 // Simulates a plan (generated or user-edited) and returns per-leg results + issues.
-export function checkPlan({ cfg, segs, legs, levels, startMin = 0, endMin, requiredLanding = 0, fromEngineStart = true, parked = [] }) {
+export function checkPlan({ cfg, segs, legs, levels, startMin = 0, endMin, requiredLanding = 0, fromEngineStart = true, parked = [], transfers = [] }) {
   const tm = tankMap(cfg);
   const ids = cfg.tanks.map((t) => t.id);
   const r = cfg.rules;
   const sev = (mode) => (mode === 'hard' ? 'error' : mode === 'off' ? null : 'warn');
   const lv = { ...levels };
+  // Planned tip transfers (pumped tanks) move fuel into the receiving tank at their time.
+  const trs = [...(transfers || [])].sort((a, b) => a.atMin - b.atMin);
+  let ti = 0;
+  const applied = [];
+  const pumpUpTo = (tEnd, legIndex, incl = false) => {
+    while (ti < trs.length && (incl ? trs[ti].atMin <= tEnd + EPS : trs[ti].atMin < tEnd - EPS)) {
+      const tr = trs[ti++];
+      for (const id of tr.tanks) {
+        if (!tm[id] || !isPumped(tm[id])) continue;
+        const into = tm[id].transfer.into;
+        const mv = clamp(Math.min(lv[id], tm[into].capacity - lv[into]), 0, Infinity);
+        lv[id] -= mv; lv[into] += mv;
+        if (lv[id] > 0.5) add('pump', 'info', Math.max(0, legIndex), `${into} fills before ${id} is empty: pump off when ${into} is full`);
+      }
+      applied.push({ ...tr, legIndex: Math.max(0, legIndex) });
+    }
+  };
   const sideTot = (s) => ids.filter((i) => tm[i].side === s).reduce((a, i) => a + lv[i], 0);
   const issues = [];
   const rows = [];
@@ -317,6 +449,7 @@ export function checkPlan({ cfg, segs, legs, levels, startMin = 0, endMin, requi
   const groupOf = (id) => cfg.groups.findIndex((g) => g.left === id || g.right === id);
 
   let t = startMin;
+  pumpUpTo(startMin, 0, true);
   const startImb = sideTot('L') - sideTot('R');
   let maxImb = Math.abs(startImb);
   if (legs.length && Math.abs(startImb) > r.imbalance.gal + TOL) add('imbalance', sev(r.imbalance.mode), 0, `Imbalance is ${Math.abs(startImb).toFixed(1)} gal now (limit ${r.imbalance.gal})`);
@@ -326,6 +459,8 @@ export function checkPlan({ cfg, segs, legs, levels, startMin = 0, endMin, requi
     const fuel = fuelBetween(segs, start, start + leg.min);
     applyBurn(lv, splitBurn(cfg, lv, leg.tank, fuel));
     t = start + leg.min;
+    const nPump = applied.length;
+    pumpUpTo(t, i);
     const L = sideTot('L'), R = sideTot('R');
     const imb = L - R;
     maxImb = Math.max(maxImb, Math.abs(imb));
@@ -341,7 +476,7 @@ export function checkPlan({ cfg, segs, legs, levels, startMin = 0, endMin, requi
     if (i > 0 && i < legs.length - 1 && leg.min < (r.minLegMin || 0)) { flags.push('short'); add('shortleg', 'info', i, `Leg ${i + 1} is ${Math.round(leg.min)} min`); }
     if (fed.some((k) => parked.includes(k)) && leg.min > 0.5) { flags.push('parked'); add('parked', 'warn', i, `${leg.tank} is marked done for this flight`); }
     if (i > 0 && legs[i - 1].tank === leg.tank) { flags.push('dup'); add('dup', 'info', i, `Leg ${i + 1} repeats ${leg.tank}`); }
-    rows.push({ ...leg, startMin: start, fuel, after: feedLevel(cfg, lv, leg.tank), levels: { ...lv }, L, R, imb, flags });
+    rows.push({ ...leg, startMin: start, fuel, after: feedLevel(cfg, lv, leg.tank), levels: { ...lv }, L, R, imb, flags, ...(applied.length > nPump ? { pumps: applied.slice(nPump) } : {}) });
   });
 
   if (fromEngineStart && legs.length && cfg.startTank && legs[0].tank !== cfg.startTank) add('sequence', 'warn', 0, `Starts on ${legs[0].tank}, not ${cfg.startTank}`);
@@ -358,11 +493,14 @@ export function checkPlan({ cfg, segs, legs, levels, startMin = 0, endMin, requi
   // Landing fuel: extend to arrival if the plan stops short (on the last tank).
   let landLv = { ...lv };
   if (t < endMin && legs.length) applyBurn(landLv, splitBurn(cfg, landLv, legs[legs.length - 1].tank, fuelBetween(segs, t, endMin)));
-  const landing = ids.reduce((a, i) => a + landLv[i], 0);
+  // Fuel still in a pumped tank isn't usable until it's pumped, so it doesn't count as landing fuel.
+  const landing = ids.filter((i) => !isPumped(tm[i])).reduce((a, i) => a + landLv[i], 0);
+  const tipLeft = ids.filter((i) => isPumped(tm[i]) && !parked.includes(i)).reduce((a, i) => a + Math.max(0, landLv[i]), 0);
+  if (tipLeft > 0.5 && legs.length) add('tips', 'info', legs.length - 1, `${f1n(tipLeft)} gal stays in the pumped tanks (not planned to pump)`);
   if (requiredLanding > 0 && landing < requiredLanding - TOL) add('reserve', sev(r.reserve.mode), legs.length - 1, `Lands with ${landing.toFixed(1)}; reserve needs ${requiredLanding.toFixed(1)}`);
   const landImb = ids.filter((i) => tm[i].side === 'L').reduce((a, i) => a + landLv[i], 0) - ids.filter((i) => tm[i].side === 'R').reduce((a, i) => a + landLv[i], 0);
   if (r.landBalanced && t >= endMin - 0.5 && Math.abs(landImb) > 3) add('landbalance', 'info', legs.length - 1, `Lands ${Math.abs(landImb).toFixed(1)} gal ${landImb > 0 ? 'left' : 'right'} heavy`);
-  return { rows, issues, landing, landLevels: landLv, landImb, maxImb, startImb, planEnd: t };
+  return { rows, issues, landing, landLevels: landLv, landImb, maxImb, startImb, planEnd: t, transfers: applied };
 }
 
 // Tanks the pilot has marked done for the rest of the flight (left where they are), as of a time.
@@ -473,6 +611,9 @@ export function estimate(flight, cfg, T0) {
   let used = 0;
   let sinceCheck = Object.fromEntries(ids.map((i) => [i, 0]));
   let climbSince = Object.fromEntries(ids.map((i) => [i, 0]));
+  const tm = tankMap(cfg);
+  const pumping = new Set();
+  const pumpGph = pumpCfg(cfg).gph;
   const evs = (flight.events || []).filter((e) => e.at <= T && e.at >= flight.engineStart).sort((a, b) => a.at - b.at || (a.type === 'switch' ? -1 : 1));
   const segBreaks = flight.segs.map((s) => flight.engineStart + s.start * MS_MIN).concat(flight.segs.map((s) => flight.engineStart + (s.start + s.min) * MS_MIN));
   const untils = evs.filter((e) => e.until).map((e) => e.until);
@@ -483,6 +624,7 @@ export function estimate(flight, cfg, T0) {
     while (ei < evs.length && evs[ei].at <= a) {
       const e = evs[ei++];
       if (e.type === 'switch') { active = e.tank; empty = null; }
+      else if (e.type === 'pump') { for (const id of e.tanks || []) if (isPumped(tm[id])) { if (e.on) pumping.add(id); else pumping.delete(id); } }
       else if (e.type === 'check' && e.used >= 0) {
         // The engine monitor is right. Climb is the least certain part of the estimate, so any
         // difference goes first to the tanks used during climb since the last check; only a
@@ -508,6 +650,17 @@ export function estimate(flight, cfg, T0) {
     const b = points[p + 1];
     const rate = rateAtMs(flight, a);
     const want = (rate * (b - a)) / 3.6e6;
+    // Tip pumps: fuel moves into the receiving tank (not burned), up to the room it has, counting
+    // what the engine takes from that tank over the same stretch.
+    if (pumping.size) {
+      const fed = tanksOf(cfg, active);
+      for (const id of pumping) {
+        const into = tm[id].transfer.into;
+        const share = fed.includes(into) ? want / fed.length : 0;
+        const mv = clamp(Math.min((pumpGph * (b - a)) / 3.6e6, lv[id], tm[into].capacity - lv[into] + share), 0, Infinity);
+        lv[id] -= mv; lv[into] += mv;
+      }
+    }
     const avail = tanksOf(cfg, active).reduce((x, k) => x + Math.max(0, lv[k]), 0);
     let burn = want;
     if (want > avail + EPS) {
@@ -520,7 +673,26 @@ export function estimate(flight, cfg, T0) {
     used += burn;
   }
   const total = ids.reduce((x, i) => x + lv[i], 0);
-  return { levels: lv, active, used, total, rate: empty ? 0 : rateAtMs(flight, T), phase: phaseAt(flight, T), empty, frozen: !!flight.freezeAt && T0 > flight.freezeAt && !flight.shutdown, stoppedAt: T < T0 ? T : null };
+  return { levels: lv, active, used, total, pumping: [...pumping], rate: empty ? 0 : rateAtMs(flight, T), phase: phaseAt(flight, T), empty, frozen: !!flight.freezeAt && T0 > flight.freezeAt && !flight.shutdown, stoppedAt: T < T0 ? T : null };
+}
+
+// Tip pump status at T for the Fly page and alerts: per pumped tank, whether its pump is on, and when
+// the tip should be empty or the receiving tank full (whichever is first is when to turn it off).
+export function pumpStatus(flight, cfg, T, est = estimate(flight, cfg, T)) {
+  const tm = tankMap(cfg);
+  const pc = pumpCfg(cfg);
+  const rate = est.rate || 0;
+  return pumpedTanks(cfg).map((t) => {
+    const into = t.transfer.into;
+    const on = est.pumping.includes(t.id);
+    const level = Math.max(0, est.levels[t.id]);
+    const room = Math.max(0, tm[into].capacity - est.levels[into]);
+    const fed = tanksOf(cfg, est.active);
+    const net = pc.gph - (fed.includes(into) ? rate / fed.length : 0);
+    const emptyAt = pc.gph > 0 ? T + (level / pc.gph) * 3.6e6 : Infinity;
+    const fullAt = net > EPS ? T + (room / net) * 3.6e6 : Infinity;
+    return { tank: t.id, into, on, level, room, emptyAt, fullAt, offAt: Math.min(emptyAt, fullAt), offWhy: fullAt < emptyAt ? 'full' : 'empty' };
+  });
 }
 
 // Phases actually flown between two moments (taxi / climb / cruise), using takeoff, climb and level events.

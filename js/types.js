@@ -55,6 +55,10 @@ export const BUILTIN_TYPES = [
   twoTank({ id: 'pa28r-201', name: 'Piper PA-28R-201 Arrow III/IV', gal: 36, tabs: 25, ground: 3, climbGph: 14, climbMin: 12, cruise: 10.5, descentGph: 7, imbalance: 10 }),
   twoTank({ id: 'pa32-301', name: 'Piper PA-32-301 / PA-32R-301 Saratoga', gal: 51, tabs: 35, ground: 4.5, climbGph: 20, climbMin: 14, cruise: 15, descentGph: 11, imbalance: 10 }),
   twoTank({ id: 'be36', name: 'Beech A36 Bonanza (74 gal)', gal: 37, tabs: 27, ground: 4.5, climbGph: 23, climbMin: 14, cruise: 15, descentGph: 11, imbalance: 10 }),
+  // A36 with tip tanks that don't feed the engine: a pump per tip moves its fuel into that side's main.
+  // Tip size (20 gal) and pump rate (15 gph) are typical STC values Austin approved on 2026-11-04;
+  // both are editable per tail.
+  twoTank({ id: 'be36-tips', name: 'Beech A36 Bonanza + pumped tip tanks', gal: 37, tabs: 27, tips: 20, pumpGph: 15, ground: 4.5, climbGph: 23, climbMin: 14, cruise: 15, descentGph: 11, imbalance: 10 }),
   twoTank({ id: 'sr22', name: 'Cirrus SR22 (G3 and later)', gal: 46, ground: 4.5, climbGph: 26, climbMin: 12, cruise: 16.5, descentGph: 11, imbalance: 10 }),
   twoTank({ id: 'm20j', name: 'Mooney M20J 201', gal: 32, ground: 2.5, climbGph: 13, climbMin: 12, cruise: 10, descentGph: 7, imbalance: 8 })
 ];
@@ -62,16 +66,20 @@ export const BUILTIN_TYPES = [
 // A left/right two-tank single. With `both`, the selector has a BOTH position: the POH wants it for
 // takeoff and landing, so plans run on Both (tank id 'BOTH', fed from L and R equally) and L or R
 // alone is only for cruise.
-function twoTank({ id, name, gal, tabs, both = false, ground, climbGph, climbMin, cruise, descentGph, imbalance }) {
+// With `tips`, each side also has a pumped tip tank (LT/RT) that transfers into its main (see
+// CLAUDE.md, "Pumped tip tanks"); the tips are never on the selector.
+function twoTank({ id, name, gal, tabs, both = false, tips = 0, pumpGph = 15, ground, climbGph, climbMin, cruise, descentGph, imbalance }) {
   const tank = (side) => ({ id: side, name: side === 'L' ? 'Left' : 'Right', side, spot: 'inboard', capacity: gal, ...(tabs ? { tabGal: tabs } : {}), takeoffLanding: !both });
+  const tip = (side) => ({ id: side + 'T', name: side === 'L' ? 'Left tip' : 'Right tip', side, spot: 'tip', capacity: tips, takeoffLanding: false, transfer: { into: side } });
   return {
     id,
     name,
     builtin: true,
-    tanks: [tank('L'), tank('R')],
+    tanks: tips ? [tip('L'), tank('L'), tank('R'), tip('R')] : [tank('L'), tank('R')],
     groups: [{ left: 'L', right: 'R' }],
     ...(both ? { both: ['L', 'R'] } : {}),
-    fillOrder: ['L', 'R'],
+    ...(tips ? { pumps: { gph: pumpGph, trigger: 'room', level: 20, timeMin: 60, together: true, margin: 1 } } : {}),
+    fillOrder: tips ? ['LT', 'RT', 'L', 'R'] : ['L', 'R'],
     startTank: both ? 'BOTH' : 'L',
     finishSide: null,
     burn: { ground, climbGph, climbMin, stepClimbMin: 5, descentMin: 15, descentGph, taxiInMin: 5, cruise },

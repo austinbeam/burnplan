@@ -16,7 +16,7 @@ try:
         page.goto('http://localhost:8797/')
         types = page.locator('#nt-type option').all_inner_texts()
         print('types:', len(types), '|', types[0], '|', types[-1])
-        assert len(types) == 13
+        assert len(types) == 14
         assert page.input_value('#nt-cruise') == '15'
         page.select_option('#nt-type', 'c172s'); page.wait_for_timeout(100)
         print('172 cruise prefill:', page.input_value('#nt-cruise'))
