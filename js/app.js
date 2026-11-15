@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { loadGuide } from './guide.js';
 
 export const APP_NAME = 'Burnplan';
-export const APP_VERSION = 'v43'; // keep in step with VERSION in sw.js
+export const APP_VERSION = 'v44'; // keep in step with VERSION in sw.js
 // Filled in by the deploy workflow with the commit and time; 'dev' when run locally.
 export const APP_BUILD = '__BUILD__';
 const MIN = 60000;
@@ -462,6 +462,73 @@ function readHash() {
   ui.sub = s || null;
 }
 
+// ---------- ForeFlight import link ----------
+// #import?from=KAAA&to=KBBB&ete=3:57&fuel=58.0&tail=N12345 fills in Setup (a link made from a ForeFlight
+// flight). The part after # never leaves the phone. It only fills the draft: it never builds a plan,
+// never touches an active flight, and never carries or sets a cruise gph.
+function parseImportHash(hash) {
+  const m = /^#?import\?(.*)$/.exec(hash || '');
+  if (!m) return null;
+  const q = new URLSearchParams(m[1]);
+  const ident = (k) => (q.get(k) || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  const ete = P.parseDur(q.get('ete'));
+  const fuel = num(q.get('fuel'));
+  return {
+    from: ident('from'), to: ident('to'),
+    eteMin: isFinite(ete) && ete > 0 && ete < 24 * 60 ? Math.round(ete) : null,
+    fuel: isFinite(fuel) && fuel > 0 && fuel < 1000 ? Math.round(fuel * 10) / 10 : null,
+    tail: (q.get('tail') || '').toUpperCase().replace(/[^A-Z0-9-]/g, '')
+  };
+}
+function takeImportLink() {
+  const imp = parseImportHash(location.hash);
+  if (!imp) return false;
+  history.replaceState(null, '', location.pathname + location.search + '#setup'); // tapping back or reloading won't import again
+  const cur = activeFlight();
+  if (cur && cur.status === 'active') {
+    location.hash = '#fly';
+    setTimeout(() => toast('Flight in progress, so the ForeFlight flight was not imported. Tap the link again after you shut down.', 6000), 50);
+    return true;
+  }
+  if (!Object.keys(state.tails).length) { setTimeout(() => toast('Add your aircraft first, then tap the ForeFlight link again.', 5000), 50); return true; }
+  const route = `${imp.from || '?'} → ${imp.to || '?'}`;
+  if (cur && cur.status === 'draft' && (cur.from !== imp.from || cur.to !== imp.to)) {
+    // A different planned flight: keep it in the Log and start fresh, but only if the pilot says so.
+    setTimeout(() => ask(`You have a planned flight ${cur.from || '—'} → ${cur.to || '—'}. Replace it with ForeFlight's ${route}? The planned one stays in the Log.`, 'Replace', () => {
+      const c = activeFlight();
+      if (c && c.status === 'draft') { c.status = 'saved'; state.activeFlightId = null; }
+      applyImport(imp, true);
+    }, 'primary'), 50);
+    return true;
+  }
+  applyImport(imp, !cur);
+  return true;
+}
+function applyImport(imp, fresh) {
+  const f = activeFlight();
+  let base = fresh ? defaultDraft() : (ui.draft || (f ? draftFromFlight(f) : defaultDraft()));
+  const keepTail = (ui.draft || state.settings.draft)?.tail;
+  if (fresh && keepTail && state.tails[keepTail] && keepTail !== base.tail) base = { ...base, tail: keepTail, taxi: String(state.settings.lastTaxi?.[keepTail] ?? 15), levels: startLevelsFor(keepTail, cfgForTail(keepTail)) };
+  const d = { ...base };
+  const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let tailNote = '';
+  if (imp.tail) {
+    const match = Object.keys(state.tails).find((t) => norm(t) === norm(imp.tail));
+    if (match && match !== d.tail) { d.tail = match; d.taxi = String(state.settings.lastTaxi?.[match] ?? 15); d.levels = startLevelsFor(match, cfgForTail(match)); }
+    else if (!match) tailNote = ` ${imp.tail} isn't in Burnplan, so it's set for ${d.tail}.`;
+  }
+  if (imp.from) d.from = imp.from;
+  if (imp.to) d.to = imp.to;
+  if (imp.eteMin) d.ete = dur(imp.eteMin);
+  if (imp.fuel) d.fuel = String(imp.fuel);
+  ui.draft = d;
+  state.settings.draft = f ? null : d;
+  const missing = [!imp.eteMin && 'ETE', !imp.fuel && 'total fuel'].filter(Boolean);
+  ui.importNote = `Filled in from ForeFlight: ${d.from || '—'} → ${d.to || '—'}${imp.eteMin ? ` · ${dur(imp.eteMin)}` : ''}${imp.fuel ? ` · ${f1(imp.fuel)} gal` : ''}.${missing.length ? ` No ${missing.join(' or ')} in the link.` : ''}${tailNote} Check it, then Build.`;
+  persist();
+  if (location.hash !== '#setup') location.hash = '#setup'; else { readHash(); render(); }
+}
+
 function renderTabs() {
   const tabs = [['plan', 'Plan'], ['fly', 'Fly'], ['fuel', 'Fuel'], ['log', 'Log'], ['aircraft', 'Settings']];
   const on = ui.route === 'setup' || ui.route === 'guide' ? 'plan' : ui.route;
@@ -573,6 +640,7 @@ function viewSetup() {
   return `<div class="top"><div><div class="kicker">${f ? 'Editing planned flight' : 'New flight'}</div><h1>Flight setup</h1></div>
     <div class="stack" style="gap:6px;align-items:flex-end">${GUIDE_BTN}${f ? `<button class="btn sm danger" data-act="discardDraft">Discard</button>` : ''}</div></div>
   <div class="stack">
+    ${ui.importNote ? `<div class="card" data-importnote><div class="row" style="justify-content:space-between;gap:8px;align-items:flex-start"><div>${esc(ui.importNote)}</div><button class="btn sm" data-act="dismissImport" aria-label="Dismiss">OK</button></div></div>` : ''}
     <div class="grid2">
       <div class="field span2"><label for="s-tail">Aircraft</label>
         <select id="s-tail" data-d="tail">${Object.values(state.tails).map((t) => `<option value="${esc(t.tail)}" ${t.tail === d.tail ? 'selected' : ''}>${esc(t.tail)} · ${esc(typeById(t.typeId)?.name || 'missing type')}</option>`).join('')}</select></div>
@@ -691,7 +759,7 @@ function buildPlanFromDraft() {
   state.settings.lastTail = d.tail;
   state.settings.lastTaxi = { ...(state.settings.lastTaxi || {}), [d.tail]: c.taxiMin };
   state.settings.draft = null;
-  ui.draft = null;
+  ui.draft = null; ui.importNote = null;
   persist();
   go('plan');
 }
@@ -2529,6 +2597,7 @@ const actions = {
     render();
   },
   buildPlan: buildPlanFromDraft,
+  dismissImport() { ui.importNote = null; render(); },
   discardDraft() {
     const f = activeFlight();
     if (!f || f.status !== 'draft') return;
@@ -3043,7 +3112,7 @@ async function importFile(input) {
   input.value = '';
 }
 
-window.addEventListener('hashchange', () => { readHash(); render(); });
+window.addEventListener('hashchange', () => { takeImportLink(); readHash(); render(); });
 // Another copy of the app (second tab, or installed app plus a browser tab) saved: pick up its state so
 // this copy never works from, or saves, a stale log. Saves also merge (S.save), in case an event was missed.
 function syncFromStorage() {
@@ -3101,6 +3170,7 @@ setInterval(() => {
 
 // ---------- boot ----------
 document.title = APP_NAME;
+takeImportLink();
 readHash();
 if (!checkIdle()) { checkLanding(); render(); }
 S.requestPersistence();

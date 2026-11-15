@@ -14,7 +14,7 @@ Fuel tank switching planner and in-flight tracker. Built for Austin's Piper PA-3
 - `README.md` is also the in-app **Guide** (`#guide`, linked from the Plan/setup header). `js/guide.js` renders a small Markdown subset (headings, lists, tables, code, bold/italic, links, images) and stops at `## For developers`. The README, `js/guide.js` and `docs/img/*.png` are in the service worker's `FILES` and the Pages staging step, so the guide works offline. Keep README Markdown inside that subset, and keep user-facing sections above `## For developers`.
 - `docs/shots.py` regenerates the README screenshots from sample data (tail `N12345`, KAAA → KBBB). Rerun it when a pictured screen changes.
 
-**User data never leaves the device.** No server, no analytics. Export and import of JSON files is the only way data moves.
+**User data never leaves the device.** No server, no analytics. Export and import of JSON files is the only way data moves out; a `#import` link (below) can only bring a flight's setup numbers in.
 
 **This repo is public: no real tail numbers or personal identifiers anywhere.** That covers code, tests, fixtures, comments, docs, screenshots and commit messages. Use the sample tail `N12345` in tests and docs. Never write Austin's actual registration. If one slips in, scrub it from history too (`git filter-repo --replace-text` plus a force-push), not just from the tip.
 
@@ -92,6 +92,12 @@ The timeline is taxi → climb → cruise → descent → taxi-in.
 - ForeFlight ETE is takeoff to landing.
 - ForeFlight total fuel includes taxi. Cruise is derived from it (total − taxi − climb − descent) unless the user enters a cruise gph. Taxi-in comes on top.
 - Reserve is configurable (default 60 min at the cruise burn). The alternate is optional and off by default.
+
+### ForeFlight import link
+
+- `#import?from=&to=&ete=&fuel=&tail=` (all optional; `ete` is `h:mm` or minutes, `fuel` is ForeFlight total incl. taxi) fills Setup (`takeImportLink` / `applyImport` in app.js), runs at boot and on `hashchange`, then `history.replaceState` to `#setup` so reload/back don't re-import. Documented for users in the README ("Fill in a flight from a link").
+- It only fills the draft and shows `ui.importNote`. It never builds a plan, never touches an active flight (toast and goes to Fly), never sets cruise gph (the link has no gph). A planned flight with a different route asks first, then is set to `saved` (kept in the Log). Same route: edits that planned flight's setup; nothing changes until Build. `tail` is matched to a tail on the phone ignoring case/dashes; otherwise the tail already picked in Setup stays.
+- Why: ForeFlight has no API for individual pilots and the app has no backend, so links are made outside the app (by hand, or by Claude with Austin's ForeFlight connector, also in his flight briefs). Hash fragments never reach a server, so "data stays on device" holds. Real links carry real tails: never put one in the repo. `test/ui/importtest.py` covers it.
 
 ### In-flight cruise burn
 

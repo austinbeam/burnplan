@@ -49,6 +49,40 @@ The plan shows each leg: which tank, when it starts, how long it runs, fuel burn
 
 You can edit any leg: change the tank, the minutes, or the gallons the tank should have left after it (**After**), and the other is calculated. Tap a leg's number to keep the plan through that leg and rebuild everything after it, for example to lock in the next switch and rebalance the rest. Broken rules are flagged in orange or red, but never blocked; you're the pilot. **Regenerate** goes back to a fresh plan.
 
+### Fill in a flight from a link
+
+Instead of typing the ForeFlight numbers, you can open a link that fills in Setup for you. Tap the link on your phone, Burnplan opens with From, To, ETE and total fuel filled in, and you check them and tap **Build plan**.
+
+```
+https://austinbeam.github.io/burnplan/#import?from=KAAA&to=KBBB&ete=3:57&fuel=58.0&tail=N12345
+```
+
+| Part | What to put | From ForeFlight |
+|---|---|---|
+| `from` | Departure airport | Departure |
+| `to` | Destination airport | Destination |
+| `ete` | ETE, takeoff to landing, as `h:mm` or minutes | Flight time (ETE) |
+| `fuel` | Total fuel in gallons, including taxi | Total fuel (fuel to destination plus taxi, no reserve) |
+| `tail` | Tail number (optional) | Aircraft |
+
+Every part is optional, but a link without `ete` leaves the ETE for you to type. Burnplan tells you what was filled in and what was missing.
+
+**What a link never does**
+
+- It never builds a plan. You always check it and tap **Build plan**.
+- It never changes a flight in progress. If one is active, Burnplan says so and does nothing. Tap the link again after you shut down.
+- If you already have a planned flight to a different place, Burnplan asks before replacing it, and the old one stays in the Log.
+- It never sets a cruise burn. Setup works out the plan from the total fuel just as if you typed it in.
+- If `tail` doesn't match one of your aircraft, the aircraft already picked in Setup is used, and Burnplan says so.
+
+**Your data stays on your phone.** Everything after the `#` is read by the app on your phone and is never sent to any server, so a link is as private as typing the numbers.
+
+**Ways to make a link**
+
+- **By hand:** copy the example above and change the values from your ForeFlight Navlog. Save it as a bookmark or a note if you fly the same trip often.
+- **With an assistant that can read ForeFlight:** if you use Claude with the ForeFlight connector, ask it to "make a Burnplan link for my next flight" and give it the format above. It reads the flight from ForeFlight and sends you the link. You can also have it add the link to a daily flight brief.
+- **Anything else that can make a web link,** such as a spreadsheet or a shortcut, works the same way.
+
 ### How the plan is built
 
 - **Floor**: no tank is planned below its floor (4 gal by default).
