@@ -122,6 +122,14 @@ The engine monitor's "used" figure is treated as correct. The difference goes **
 - Descent can be stepped. Each **Descend** entry has its own gph, with **Level off** between steps (burn goes back to cruise). **Landed** starts taxi-in at the ground rate.
 - Austin often taps Landed after taxi-in. The Landed sheet is prefilled with the expected landing (`P.arrivalOf`: last ETE update or the plan), never earlier than the latest climb/descent/level entry and never later than now, with an **Expected** button to put it back. He corrects it to the timer at touchdown. A backdated landing burns at the ground rate from that time.
 
+### GPS touchdown (suggestion only)
+
+- Austin chose this over FlightAware/ADS-B on 2026-11-15. FlightAware needs a paid key (public repo, no backend), the free ADS-B APIs are live-only, small fields lose ADS-B before touchdown, and a lookup would send the tail off the phone. ForeFlight track logs have no touchdown time.
+- `gpsWanted(f)` (app.js): active flight, after takeoff, no landing recorded, not frozen, setting not off, and (descent phase, or within 30 min of `arrivalMs`, or a touchdown already found). `syncGps()` (called from `render()` and the 5 s tick) starts or stops `navigator.geolocation.watchPosition` only while the page is visible and location is allowed (`ui.gpsPerm` from the Permissions API, or `state.settings.gpsLand === true` after **Turn on GPS**). The wake lock already keeps the Fly page awake.
+- Fixes stay in memory (`ui.gpsFixes`, last 20 min). Groundspeed comes from `P.fixKt` (GPS speed, or distance between fixes). `P.detectTouchdown` (`P.TOUCHDOWN`: flying ≥ 60 kt, then < 30 kt held 15 s with no gap > 20 s; touchdown = interpolated crossing of 45 kt) finds the last full stop, so touch-and-goes don't count.
+- The result is stored as `f.gpsLand`, a suggestion, never an event. The Fly page shows **Touchdown from GPS** with **Log landing**, and the Landed sheet prefills it (plus the Expected button). Saving marks the landing `gps: true`. It never creates or moves a logged event. After a GPS touchdown, `checkLanding` skips the expected-landing alert and uses it as the assumed landing for the freeze, and switch alerts after it are skipped. **Still flying** clears it, and so does flying speed again.
+- Location never leaves the phone and is never saved. `test/ui/gpstest.py` (mocked geolocation) and the planner test cover it.
+
 ### Tanks marked done
 
 A tank marked "done for this flight" (a `park` event) is left where it is. Rebuilds never use it, but it still counts toward balance and landing fuel.
@@ -167,7 +175,7 @@ A flight (`state.flights[id]`) stores:
 
 A fueling (`state.fuelings[id]`) stores `tail`, `at`, `tz`, `airport`, `request` (full/tabs/amounts), `amounts`, `before`, `mode` ('tanks' default, or 'total'), `startReading` + `steps` (per tank) or `totalAdded` + optional `known` (total only), gauges and a note. Fuelings are not flight events.
 
-Leg and switch tanks are tank ids, or `BOTH` on types with a BOTH selector (use `P.tanksOf` / `P.feedLevel`, not `levels[tank]`). Event types: `engine`, `takeoff`, `climb` {gph, until, initial}, `level`, `descent` {gph, until?}, `landing`, `switch` {tank, catchup, planned}, `check` {used, gph, setsBurn}, `burn` {gph, scope 'all'?}, `ete` {eteMin, fuelToDest, gph, gphSet, divert, altFuel}, `shutdown`, `reactivate`, `gauge` {readings, note, phase}, `note`, `park` / `unpark` {tank}, `pump` {tanks, on} (pumped tip tanks).
+Leg and switch tanks are tank ids, or `BOTH` on types with a BOTH selector (use `P.tanksOf` / `P.feedLevel`, not `levels[tank]`). Event types: `engine`, `takeoff`, `climb` {gph, until, initial}, `level`, `descent` {gph, until?}, `landing` {gps?}, `switch` {tank, catchup, planned}, `check` {used, gph, setsBurn}, `burn` {gph, scope 'all'?}, `ete` {eteMin, fuelToDest, gph, gphSet, divert, altFuel}, `shutdown`, `reactivate`, `gauge` {readings, note, phase}, `note`, `park` / `unpark` {tank}, `pump` {tanks, on} (pumped tip tanks).
 
 `estimate(flight, cfg, T)` replays the events to get the levels at time T. It never burns a tank below empty, and it stops at shutdown or `freezeAt`. `remainingSegs(flight, T)` builds the rest of the timeline (and returns `landMin`) for rebuilds.
 

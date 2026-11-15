@@ -130,6 +130,16 @@ Record things as they happen. Every entry asks for the time it happened, so you 
 | **Log gauges** | You want to note the panel gauge readings (for calibration only). |
 | **Landed**, **End flight** | You land, then shut down. |
 
+### Touchdown time from GPS
+
+If you tap **Landed** after you've taxied in, Burnplan can find your actual touchdown time for you. Tap **Turn on GPS** on the Fly page once, or turn it on in **Settings → Touchdown from GPS**, and allow location when the phone asks.
+
+- About 30 minutes before your expected landing, or once you tap **Descend**, Burnplan starts watching the phone's GPS groundspeed.
+- When you slow from flying speed to taxi speed and stay there, the Fly page shows **Touchdown from GPS** with the time.
+- Tap **Log landing**. The Landed sheet starts from that time, and you check it and save. Nothing is logged until you save.
+- Keep Burnplan open on the Fly page during the approach. Android stops GPS for apps in the background, and the screen stays on while the Fly page is showing.
+- Your location is only used on the phone. It is never sent anywhere or saved.
+
 ### Engine monitor fuel checks
 
 The engine monitor's "fuel used" figure is treated as correct. Any difference from Burnplan's estimate goes **to climb first** (the least certain part of the estimate), and only what's left is spread over the rest of the flight. If you also type in the current fuel flow, that becomes the cruise burn from then on. You can rebuild the rest of the plan with the corrected levels in the same step.
@@ -154,7 +164,7 @@ Every flight is kept with its plan, every plan change and every recorded event. 
 
 ## Your data
 
-Everything stays on your phone. There's no account, no server and no analytics.
+Everything stays on your phone. There's no account, no server and no analytics. GPS touchdown detection reads location only on the phone and doesn't keep it.
 
 - **Settings → Backup → Export backup** saves a file with all your flights, aircraft and settings. Keep a copy, or use it to move to a new phone.
 - **Import** reads a backup, flight, tail or type file. Imports are merged and never delete anything.

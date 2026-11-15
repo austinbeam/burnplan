@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { loadGuide } from './guide.js';
 
 export const APP_NAME = 'Burnplan';
-export const APP_VERSION = 'v45'; // keep in step with VERSION in sw.js
+export const APP_VERSION = 'v46'; // keep in step with VERSION in sw.js
 // Filled in by the deploy workflow with the commit and time; 'dev' when run locally.
 export const APP_BUILD = '__BUILD__';
 const MIN = 60000;
@@ -33,7 +33,8 @@ const ui = {
   viewTime: null,               // manual "what time is it" for the Fly view
   draft: null,                  // setup form
   fired: new Set(), alert: null,
-  wake: null, audio: null
+  wake: null, audio: null,
+  gpsWatch: null, gpsFixes: [], gpsKt: null, gpsErr: null, gpsPerm: null // GPS touchdown (see syncGps)
 };
 
 // ---------- helpers ----------
@@ -266,9 +267,10 @@ function checkLanding() {
     if (!f.freezeAt && t >= end + graceMin(f) * MIN) { f.freezeAt = end; persist(); ui.alert = { kind: 'landed', at: end }; renderAlert(); if (ui.route === 'fly') renderFlyLive(); }
     return;
   }
-  const arr = arrivalMs(f);
+  const gpsTd = f.gpsLand && f.gpsLand > (takeoffOf(f) || 0) ? f.gpsLand : null;
+  const arr = gpsTd || arrivalMs(f);
   const key = `${f.id}:land:${Math.round(arr / 1000)}`;
-  if (t >= arr && t - arr < graceMin(f) * MIN && !ui.fired.has(key) && !f.freezeAt) {
+  if (!gpsTd && t >= arr && t - arr < graceMin(f) * MIN && !ui.fired.has(key) && !f.freezeAt) {
     ui.fired.add(key);
     ui.alert = { kind: 'land', at: arr };
     renderAlert();
@@ -312,6 +314,79 @@ async function keepAwake(on) {
   } catch (e) { ui.wake = null; }
 }
 
+// ---------- GPS touchdown ----------
+// Near arrival (descent logged, or within 30 min of the expected landing) the phone's GPS groundspeed
+// is watched while the app is open. A full-stop landing found by P.detectTouchdown is kept as
+// f.gpsLand, a suggestion only: the Landed sheet starts from it and the pilot saves it. It never
+// creates or moves a logged event, and nothing leaves the phone.
+const gpsOn = () => state.settings.gpsLand !== false;
+function gpsWanted(f) {
+  if (!f || f.status !== 'active' || !f.engineStart || f.shutdown || f.freezeAt || P.landingAt(f) || !gpsOn() || !navigator.geolocation) return false;
+  const t = now(), to = takeoffOf(f);
+  if (!to || t < to) return false;
+  return !!f.gpsLand || P.phaseAt(f, t).phase === 'descent' || t >= arrivalMs(f) - 30 * MIN;
+}
+const gpsAllowed = () => ui.gpsPerm === 'granted' || (ui.gpsPerm !== 'denied' && state.settings.gpsLand === true);
+function syncGps() {
+  const want = gpsWanted(activeFlight()) && gpsAllowed() && document.visibilityState === 'visible';
+  if (want && ui.gpsWatch == null) {
+    ui.gpsFixes = []; ui.gpsKt = null; ui.gpsErr = null;
+    try { ui.gpsWatch = navigator.geolocation.watchPosition(onGpsFix, onGpsErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 }); } catch (e) { ui.gpsWatch = null; }
+  } else if (!want && ui.gpsWatch != null) {
+    try { navigator.geolocation.clearWatch(ui.gpsWatch); } catch (e) { /* ignore */ }
+    ui.gpsWatch = null; ui.gpsKt = null;
+  }
+}
+function onGpsFix(pos) {
+  const f = activeFlight();
+  if (!f || ui.gpsWatch == null) return;
+  const c = pos.coords;
+  let t = pos.timestamp;
+  if (!(Math.abs(t - now()) < MIN)) t = now();
+  const prev = ui.gpsFixes[ui.gpsFixes.length - 1];
+  if (prev && t <= prev.t) return;
+  const fix = { t, lat: c.latitude, lon: c.longitude, speed: c.speed };
+  fix.kt = P.fixKt(fix, prev);
+  ui.gpsFixes.push(fix);
+  while (ui.gpsFixes.length && ui.gpsFixes[0].t < t - 20 * MIN) ui.gpsFixes.shift();
+  ui.gpsKt = fix.kt; ui.gpsErr = null;
+  const td = P.detectTouchdown(ui.gpsFixes.filter((x) => x.kt != null));
+  const to = takeoffOf(f) || 0;
+  let changed = false;
+  if (td && td > to && td !== f.gpsLand && !P.landingAt(f)) { f.gpsLand = td; changed = true; }
+  else if (!td && f.gpsLand && fix.kt >= P.TOUCHDOWN.flyKt && t > f.gpsLand) { f.gpsLand = null; changed = true; } // flying again
+  if (changed) { persist(); if (ui.route === 'fly') renderFlyLive(); return; }
+  const k = $('#gpsKt'); if (k) k.textContent = fix.kt == null ? '—' : Math.round(fix.kt);
+}
+function onGpsErr(e) {
+  if (e && e.code === 1) { ui.gpsPerm = 'denied'; syncGps(); }
+  ui.gpsErr = e && e.code === 1 ? 'denied' : 'nofix';
+  if (ui.route === 'fly') renderFlyLive();
+}
+function gpsCard(f) {
+  if (!f || f.status !== 'active' || !f.engineStart || P.landingAt(f) || !navigator.geolocation) return '';
+  if (f.gpsLand) {
+    return `<div class="card" data-gpsland><div class="row between"><span class="mut small">Touchdown from GPS</span><span style="text-align:right">${timerZ(f, f.gpsLand)}</span></div>
+      <button class="btn primary block" style="height:48px;font-size:15px" data-act="openSheet" data-sheet="landed">Log landing</button></div>`;
+  }
+  if (!gpsOn()) return '';
+  if (ui.gpsPerm === 'denied') return `<div class="row between small mut" data-gpsline><span>GPS touchdown is blocked. Allow location for this site in the browser's settings.</span><button class="linkbtn" data-act="gpsOff">Hide</button></div>`;
+  if (!gpsAllowed()) {
+    return `<div class="card" data-gpsoffer><div class="small">Catch your touchdown time with the phone's GPS. Near arrival Burnplan watches groundspeed while this screen is open, and Landed starts from the touchdown it finds. Nothing leaves the phone.</div>
+      <div class="row"><button class="btn primary grow" data-act="gpsEnable">Turn on GPS</button><button class="btn grow" data-act="gpsOff">No thanks</button></div></div>`;
+  }
+  if (ui.gpsWatch != null) return `<div class="row small mut" data-gpsline>${ui.gpsErr ? 'GPS: waiting for a fix · keep Burnplan open' : `GPS watching for touchdown · <span id="gpsKt" class="mono">${ui.gpsKt == null ? '—' : Math.round(ui.gpsKt)}</span> kt`}</div>`;
+  return `<div class="small mut" data-gpsline>GPS touchdown turns on near arrival. Keep Burnplan open on the approach.</div>`;
+}
+function queryGpsPerm() {
+  try {
+    navigator.permissions?.query({ name: 'geolocation' }).then((st) => {
+      const upd = () => { ui.gpsPerm = st.state; syncGps(); if (ui.route === 'fly') renderFlyLive(); };
+      st.onchange = upd; upd();
+    }).catch(() => {});
+  } catch (e) { /* no permissions API: rely on the setting */ }
+}
+
 function checkAlerts() {
   const f = activeFlight();
   if (!f || f.status !== 'active') return;
@@ -322,6 +397,7 @@ function checkAlerts() {
   for (let i = 1; i < legs.length; i++) {
     const L = legs[i];
     if (L.tank === legs[i - 1].tank) continue;
+    if (f.gpsLand && L.start > f.gpsLand) continue; // on the ground per GPS: no switch alerts
     for (const kind of ['pre', 'due']) {
       const at = kind === 'pre' ? L.start - pre : L.start;
       const key = `${f.id}:${Math.round(L.start / 1000)}:${L.tank}:${kind}`;
@@ -553,6 +629,7 @@ function render() {
   renderAlert();
   const f = activeFlight();
   keepAwake(!!(f && f.status === 'active' && ui.route === 'fly'));
+  syncGps();
 }
 
 // =====================================================================
@@ -1160,7 +1237,7 @@ function renderFlyLive() {
     <div class="sides"><div><span class="mut">Left</span><span class="v">${f1(SL)}</span></div><div class="tot" style="align-items:center"><span class="mut">Total</span><span class="v">${f1(est.total)}</span></div><div style="align-items:flex-end"><span class="mut">Right</span><span class="v">${f1(SR)}</span></div></div>
     <div class="mut small" style="text-align:center;margin-top:10px;line-height:1.4">Imbalance ${f1(Math.abs(imb))} gal${Math.abs(imb) > 0.4 ? ` (${imb < 0 ? 'left' : 'right'} light)` : ''} · limit ${cfg.rules.imbalance.gal} · dashed line = ${cfg.rules.floor.gal} gal floor${tipHold > 0.05 ? ` · ${f1(tipHold)} in tips, not pumped` : ''}</div>
     <div class="row between" style="margin-top:6px;gap:10px"><span class="mut small">Tap a tank to record a switch to it${hasPumps(f) ? ', or a tip to log its pump' : ''}</span><button class="btn sm" data-act="openSheet" data-sheet="gauge">Log gauges</button></div>
-    <div class="stack" style="margin-top:14px">${landedCard}${next}${pumpCard}${burnCard}${dest}</div>`;
+    <div class="stack" style="margin-top:14px">${landedCard}${gpsCard(f)}${next}${pumpCard}${burnCard}${dest}</div>`;
 }
 
 // =====================================================================
@@ -1198,7 +1275,9 @@ function openSheet(name, data = {}) {
     // the plan), never before the latest climb/descent/level entry and never in the future.
     const lastVert = f.events.filter((e) => ['climb', 'descent', 'level'].includes(e.type) && e.at <= t).reduce((a, e) => Math.max(a, e.at), takeoffOf(f) || f.engineStart);
     const exp = Math.min(t, Math.max(P.arrivalOf(f), lastVert));
-    Object.assign(sd, { at: toField(isFinite(exp) ? exp : t), expLand: isFinite(exp) && exp < t - MIN ? exp : null, rebuild: true });
+    // A GPS touchdown (phone groundspeed) beats the expected time; it's still only a prefill.
+    const gps = f.gpsLand && f.gpsLand <= t && f.gpsLand > (takeoffOf(f) || 0) ? f.gpsLand : null;
+    Object.assign(sd, { at: toField(gps || (isFinite(exp) ? exp : t)), gpsLand: gps, expLand: isFinite(exp) && exp < t - MIN ? exp : null, rebuild: true });
   }
   if (name === 'gauge') Object.assign(sd, { at: f.engineStart ? toField(t) : hm(t), tmode: f.engineStart ? sd.tmode : 'clock', vals: {}, note: '' });
   if (name === 'burn') Object.assign(sd, { at: toField(t), gph: '', scope: 'now', was: P.cruiseRateAt(f, t) });
@@ -1538,9 +1617,9 @@ function sheetDescent(f) {
 }
 
 function sheetLanded(f) {
-  const exp = ui.sd.expLand;
+  const exp = ui.sd.expLand, gps = ui.sd.gpsLand;
   return ['Landed', `${timeField('sd-at', 'Landed at')}
-    ${exp ? `<div class="row wrap" style="align-items:center;gap:8px"><button class="btn sm" data-act="sdAtMs" data-ms="${exp}">Expected ${fmtTimer(timerAt(f, exp))}</button><span class="mut small">Prefilled from the ETE. Change it to the timer at touchdown.</span></div>` : ''}
+    ${gps || exp ? `<div class="row wrap" style="align-items:center;gap:8px">${gps ? `<button class="btn sm" data-act="sdAtMs" data-ms="${gps}">GPS touchdown ${fmtTimerS(timerAt(f, gps))}</button>` : ''}${exp ? `<button class="btn sm" data-act="sdAtMs" data-ms="${exp}">Expected ${fmtTimer(timerAt(f, exp))}</button>` : ''}<span class="mut small">${gps ? 'Prefilled from the touchdown the phone\'s GPS found. Check it and save.' : 'Prefilled from the ETE. Change it to the timer at touchdown.'}</span></div>` : ''}
     <div class="mut small">Taxi-in burns at the ground rate (${f1(P.groundGph(f))} gph) until you shut down. The plan expects ${P.taxiInMinOf(f)} min of taxi.</div>
     <div id="sheetPreview"></div>
     <button class="btn primary block" data-act="saveLanded">Save landing</button>`];
@@ -1806,7 +1885,7 @@ function saveSheet(kind) {
   }
   if (kind === 'landed') {
     if (P.landingAt(f)) return toast('Landing already recorded; edit it in history');
-    f.events.push({ type: 'landing', at: t, enteredAt });
+    f.events.push({ type: 'landing', at: t, enteredAt, ...(f.gpsLand && Math.abs(t - f.gpsLand) < 1000 ? { gps: true } : {}) });
     f.freezeAt = null; f.snoozeUntil = null;
     later = [Math.max(t, now()), 'landed'];
     msg = 'Landed · taxi-in';
@@ -2448,6 +2527,10 @@ function viewAircraft() {
       <div class="mut small">When does the timer you read in flight start? Burnplan shows times and takes timer readings on the same clock.</div>
       <div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px" role="group" aria-label="Flight timer starts">${[['takeoff', 'At takeoff', 'automatic, e.g. GTX 345'], ['engine', 'At engine start', 'started by hand before taxi']].map(([k, l, d]) => `<button class="${(state.settings.timerFrom || 'takeoff') === k ? 'on' : ''}" aria-pressed="${(state.settings.timerFrom || 'takeoff') === k}" data-act="setTimerFrom" data-v="${k}">${l}<br><span class="small mut">${d}</span></button>`).join('')}</div>
       <div class="mut small" style="margin-top:6px">${(state.settings.timerFrom || 'takeoff') === 'engine' ? 'Taxi counts on the timer: +0:00 is engine start and takeoff is at +taxi minutes.' : 'Taxi happens before +0:00 and is not on the timer.'} Applies to flights you start from now on; a flight already started keeps the setting it started with.</div></div>
+    <div class="card"><h2>Touchdown from GPS</h2>
+      <div class="mut small">Near arrival, while Burnplan is open, the phone's GPS groundspeed catches your touchdown and Landed starts from it. Nothing leaves the phone.</div>
+      <div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px" role="group" aria-label="Touchdown from GPS">${[['on', 'On'], ['off', 'Off']].map(([k, l]) => { const on = (state.settings.gpsLand === true) === (k === 'on'); return `<button class="${on ? 'on' : ''}" aria-pressed="${on}" data-act="gpsSetting" data-v="${k}">${l}</button>`; }).join('')}</div>
+      ${ui.gpsPerm === 'denied' ? '<div class="small" style="color:var(--amber);margin-top:6px">Location is blocked for this site. Allow it in the browser\'s site settings.</div>' : ''}</div>
     <div class="card"><h2>Backup</h2><div class="mut small">Everything is stored only on this phone. Export a backup to keep a copy or move to a new phone; import a backup, flight, tail or type file.</div>
       <div class="row"><button class="btn grow" data-act="exportAll">Export backup</button><label class="btn grow" for="importFile">Import</label><input type="file" id="importFile" accept="application/json,.json" class="hidden"></div></div>
     <div class="buildinfo mono">Burnplan ${APP_VERSION} · build ${APP_BUILD.startsWith('__') ? 'dev' : esc(APP_BUILD)}</div>
@@ -2835,6 +2918,16 @@ const actions = {
   liveTime() { ui.viewTime = null; render(); },
   alertSwitch() { const a = ui.alert; ui.alert = null; ui.viewTime = null; renderAlert(); go('fly'); openSheet('switch', { tank: a?.tank }); },
   alertDismiss() { ui.alert = null; renderAlert(); },
+  gpsEnable() {
+    state.settings.gpsLand = true; persist();
+    if (!navigator.geolocation) return toast('This browser has no GPS access');
+    navigator.geolocation.getCurrentPosition(() => { if (ui.gpsPerm !== 'granted') ui.gpsPerm = 'granted'; syncGps(); render(); },
+      (e) => { if (e && e.code === 1) { ui.gpsPerm = 'denied'; render(); toast('Location is blocked for this site'); } },
+      { enableHighAccuracy: true, timeout: 30000, maximumAge: 60000 });
+    render(); toast('GPS touchdown on. It watches near arrival while Burnplan is open.');
+  },
+  gpsOff() { state.settings.gpsLand = false; persist(); syncGps(); render(); toast('GPS touchdown off (Settings to turn it back on)'); },
+  gpsSetting(el) { if (el.dataset.v === 'on') return actions.gpsEnable(); actions.gpsOff(); },
   alertLevel() { ui.alert = null; renderAlert(); go('fly'); openSheet('level'); },
   sdUseGuess(el) { ui.sd.at = el.dataset.v; ui.sd.atStamp = now(); const i = $('#sd-at'); if (i) i.value = ui.sd.at; renderSheetPreview(); },
   sdLongOk() { ui.sd.longOk = true; renderSheetPreview(); },
@@ -2862,7 +2955,7 @@ const actions = {
   stillFlying() {
     const f = activeFlight();
     ui.alert = null; renderAlert();
-    f.freezeAt = null;
+    f.freezeAt = null; f.gpsLand = null;
     f.snoozeUntil = now() + 15 * MIN;
     persist(); go('fly');
     openSheet('ete');
@@ -3193,11 +3286,13 @@ setInterval(() => {
     }
   }
   if (ui.alert) renderAlert();
+  syncGps();
 }, 5000);
 
 // ---------- boot ----------
 document.title = APP_NAME;
 takeImportLink();
+queryGpsPerm();
 readHash();
 if (!checkIdle()) { checkLanding(); render(); }
 S.requestPersistence();

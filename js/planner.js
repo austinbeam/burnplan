@@ -875,3 +875,51 @@ export function fuelingResult(fueling, tanks) {
   }
   return { rows, stepGal, total: added, expectedTotal, totalDiff: expectedTotal != null ? added - expectedTotal : null, calibrates: fueling.request !== 'amounts', rest };
 }
+
+// ---------- GPS touchdown detection ----------
+// The phone's GPS groundspeed catches the landing so the pilot can confirm it on the Landed sheet.
+// It is only ever a suggestion: it never creates or moves a logged event.
+export const TOUCHDOWN = { flyKt: 60, tdKt: 45, stopKt: 30, holdS: 15, maxGapS: 20 };
+const KT_PER_MS = 1.943844;
+// Groundspeed in knots for a fix: the GPS speed when the phone gives one, otherwise from the
+// distance to the previous fix. Returns null when neither is usable.
+export function fixKt(fix, prev) {
+  if (fix.speed != null && isFinite(fix.speed) && fix.speed >= 0) return fix.speed * KT_PER_MS;
+  if (!prev || !(fix.t > prev.t)) return null;
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (fix.lat - prev.lat) * rad, dLon = (fix.lon - prev.lon) * rad;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(prev.lat * rad) * Math.cos(fix.lat * rad) * Math.sin(dLon / 2) ** 2;
+  const m = 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+  return (m / ((fix.t - prev.t) / 1000)) * KT_PER_MS;
+}
+// samples: [{ t (ms), kt }] in time order. Finds the last full-stop landing: flying speed (>= flyKt),
+// then groundspeed below stopKt for holdS seconds with no gap in the data longer than maxGapS.
+// Touchdown is when groundspeed fell through tdKt on the way down (interpolated between fixes).
+// A touch-and-go or a go-around never holds below stopKt, so it isn't a landing.
+export function detectTouchdown(samples, o = {}) {
+  const c = { ...TOUCHDOWN, ...o };
+  const s = (samples || []).filter((x) => x && isFinite(x.t) && isFinite(x.kt));
+  let found = null;
+  for (let i = 1; i < s.length; i++) {
+    if (!(s[i].kt < c.stopKt && s[i - 1].kt >= c.stopKt)) continue;
+    // held slow long enough, with no long gap?
+    let j = i, held = false;
+    while (j + 1 < s.length && s[j + 1].kt < c.stopKt && (s[j + 1].t - s[j].t) / 1000 <= c.maxGapS) {
+      j++;
+      if ((s[j].t - s[i].t) / 1000 >= c.holdS) { held = true; break; }
+    }
+    if (!held) continue;
+    // walk back through the rollout to flying speed
+    let k = i - 1;
+    while (k > 0 && s[k].kt < c.flyKt && (s[k].t - s[k - 1].t) / 1000 <= c.maxGapS) k--;
+    if (s[k].kt < c.flyKt) continue; // never saw flying speed (taxiing, or the data starts mid-rollout)
+    // last crossing of tdKt between k and i
+    let td = s[i].t;
+    for (let m = i; m > k; m--) {
+      const a = s[m - 1], b = s[m];
+      if (a.kt >= c.tdKt && b.kt < c.tdKt) { td = a.t + ((a.kt - c.tdKt) / (a.kt - b.kt)) * (b.t - a.t); break; }
+    }
+    found = Math.round(td);
+  }
+  return found;
+}

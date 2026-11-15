@@ -704,3 +704,29 @@ test('pumped tips: a rebuild with the pumps running counts their fuel as moved n
   assert.ok(g.transfers[0].running);
   assert.equal(g.transfers[0].atMin, 150);
 });
+
+test('GPS touchdown detection', () => {
+  const t0 = Date.UTC(2026, 10, 15, 19, 0, 0);
+  const at = (sec, kt) => ({ t: t0 + sec * 1000, kt });
+  // approach at 85 kt, touchdown ~62 kt at 60 s, rollout 4 kt/s, taxi at 12 kt
+  const run = [];
+  for (let s = 0; s <= 120; s++) run.push(at(s, s < 50 ? 85 : s < 60 ? 85 - (s - 50) * 2.3 : Math.max(12, 62 - (s - 60) * 4)));
+  const td = P.detectTouchdown(run);
+  assert.ok(td != null);
+  // crosses 45 kt about 4 s after touchdown
+  assert.ok(Math.abs((td - t0) / 1000 - 64) < 1, String((td - t0) / 1000));
+  // still rolling: not held slow long enough yet
+  assert.equal(P.detectTouchdown(run.slice(0, 72)), null);
+  // taxiing only (never flying speed): nothing
+  assert.equal(P.detectTouchdown([at(0, 15), at(5, 25), at(10, 5), at(30, 5), at(40, 4)]), null);
+  // touch-and-go (never holds below 30) then full stop later: the full stop wins
+  const tg = [at(0, 80), at(5, 55), at(8, 45), at(10, 40), at(14, 70), at(200, 85), at(260, 60), at(263, 44), at(266, 30), at(268, 20), at(278, 10), at(288, 8)];
+  const t2 = P.detectTouchdown(tg);
+  assert.ok(t2 > t0 + 260000 && t2 < t0 + 266000, String((t2 - t0) / 1000));
+  // a long gap in the data during the stop doesn't count as held
+  assert.equal(P.detectTouchdown([at(0, 80), at(5, 40), at(8, 20), at(60, 10)]), null);
+  // speed from positions when the phone gives none: 0.01 deg of latitude in 10 s = ~1112 m/10 s = ~216 kt
+  const kt = P.fixKt({ t: 10000, lat: 32.01, lon: -102, speed: null }, { t: 0, lat: 32, lon: -102 });
+  assert.ok(Math.abs(kt - 216.1) < 1, String(kt));
+  assert.ok(Math.abs(P.fixKt({ t: 1, speed: 30 }) - 58.3) < 0.1);
+});
