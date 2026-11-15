@@ -575,6 +575,20 @@ test('a deliberate delete stays deleted; a merge never moves an entry', () => {
   assert.deepEqual(now.map((e) => `${e.tank}@${e.at}`), ['LM@9000', 'RT@12000']);
 });
 
+test('a route set in flight survives a stale copy saving, and changes no entry', () => {
+  for (const k of Object.keys(mem)) delete mem[k];
+  const evs = [{ type: 'engine', at: 1000, enteredAt: 1000, tank: 'LM' }, { type: 'takeoff', at: 2000, enteredAt: 1000 }, { type: 'switch', tank: 'RM', at: 5000, enteredAt: 5000 }];
+  S.save({ ...S.emptyState(), flights: { f1: { ...flightWith(evs), from: '', to: '' } } });
+  const a = S.load(), b = S.load();
+  Object.assign(a.flights.f1, { from: 'KAAA', to: 'KBBB', routeAt: 6000 });
+  S.save(a);
+  b.flights.f1.events.push({ type: 'check', used: 10, at: 7000, enteredAt: 7000 });
+  S.save(b);                                     // stale copy, still with blank airports
+  const f = S.load().flights.f1;
+  assert.equal(f.from, 'KAAA'); assert.equal(f.to, 'KBBB');
+  assert.deepEqual(f.events.map((e) => `${e.type}@${e.at}`), ['engine@1000', 'takeoff@2000', 'switch@5000', 'check@7000']);
+});
+
 test('importing a flight or backup restores missing entries and never removes any', () => {
   const cur = { ...S.emptyState(), flights: { f1: flightWith([{ type: 'switch', tank: 'LM', at: 9000, enteredAt: 9000 }]) } };
   S.ensureIds(cur);

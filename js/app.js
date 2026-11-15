@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { loadGuide } from './guide.js';
 
 export const APP_NAME = 'Burnplan';
-export const APP_VERSION = 'v44'; // keep in step with VERSION in sw.js
+export const APP_VERSION = 'v45'; // keep in step with VERSION in sw.js
 // Filled in by the deploy workflow with the commit and time; 'dev' when run locally.
 export const APP_BUILD = '__BUILD__';
 const MIN = 60000;
@@ -239,6 +239,13 @@ function rebuildAfterLeg(f, i) {
 function flightTitle(f) {
   const to = f.divert ? `${esc(f.divert.ident || 'stop')}` : esc(f.to || '—');
   return `${esc(f.from || '—')} → ${to}`;
+}
+// Page heading for a started or closed flight: tap it to set or correct From / To (a draft uses Edit setup).
+// A missing airport gets a visible "Set route" button, since it's easy to forget before takeoff.
+function flightHeading(f) {
+  if (f.status === 'draft') return `<h1>${flightTitle(f)}</h1>`;
+  const missing = !f.from || !f.to;
+  return `<h1 class="tap" role="button" tabindex="0" data-act="editRoute" data-fid="${f.id}" aria-label="Edit route ${esc(f.from || 'none')} to ${esc(f.to || 'none')}">${flightTitle(f)}</h1>${missing ? `<button class="btn sm" style="margin-top:4px" data-act="editRoute" data-fid="${f.id}">Set route</button>` : ''}`;
 }
 
 function arrivalMs(f) {
@@ -819,7 +826,7 @@ function viewPlan() {
   const planAtNow = active ? chk.rows.find((r) => curMin >= r.startMin && curMin < r.startMin + r.min) : null;
   const offPlan = !!(planAtNow && estNow && planAtNow.tank !== estNow.active);
 
-  return `<div class="top"><div><div class="kicker">Plan · ${esc(f.tail)}</div><h1>${flightTitle(f)}</h1></div>
+  return `<div class="top"><div><div class="kicker">Plan · ${esc(f.tail)}</div>${flightHeading(f)}</div>
     <div class="stack" style="gap:6px;align-items:flex-end"><span class="badge ${p.source === 'edited' ? 'amber' : ''}">${p.source === 'edited' ? 'Edited' : p.source === 'rebuilt' ? 'Rebuilt' : 'Generated'}</span>${f.status === 'draft' ? '<a class="btn sm" href="#setup">Edit setup</a>' : ''}${GUIDE_BTN}</div></div>
   <div class="stack">
     <div class="chips">
@@ -965,7 +972,7 @@ function zoneControl(f, always) {
 function viewFly() {
   const f = activeFlight();
   if (!f) return `<div class="top"><div><div class="kicker">Fly</div><h1>No flight</h1></div></div><div class="card empty">Set up and plan a flight first.<br><br><a class="btn primary" href="#setup">Flight setup</a></div>`;
-  return `<div class="top"><div><div class="kicker">${esc(f.tail)} · ${esc(typeById(f.typeId)?.name || '')}</div><h1>${flightTitle(f)}</h1></div>
+  return `<div class="top"><div><div class="kicker">${esc(f.tail)} · ${esc(typeById(f.typeId)?.name || '')}</div>${flightHeading(f)}</div>
     <div style="text-align:right">${f.engineStart ? `<div class="kicker">Takeoff ${hm(takeoffOf(f))} ${clockMode() === 'zulu' ? '' : zoneAbbr(viewZone(), takeoffOf(f))} <span class="z">${zt(takeoffOf(f))}</span></div><div class="mono" style="font-size:20px" id="elapsed"></div>` : '<span class="badge">Planned</span>'}</div></div>
   <div class="stack">
     ${f.engineStart ? `<div class="card ${ui.viewTime ? 'viewing' : ''}" style="padding:10px 12px">
@@ -1196,6 +1203,7 @@ function openSheet(name, data = {}) {
   if (name === 'gauge') Object.assign(sd, { at: f.engineStart ? toField(t) : hm(t), tmode: f.engineStart ? sd.tmode : 'clock', vals: {}, note: '' });
   if (name === 'burn') Object.assign(sd, { at: toField(t), gph: '', scope: 'now', was: P.cruiseRateAt(f, t) });
   if (name === 'start') sd.climb = dur(f.climbMin ?? f.cfg.burn.climbMin);
+  if (name === 'route') Object.assign(sd, { from: f.from || '', to: f.to || '' });
   if (data.atMs) { sd.at = toField(data.atMs); }
   ui.sheet = name; ui.sd = sd;
   renderSheet();
@@ -1212,7 +1220,7 @@ function renderSheet() {
     return;
   }
   const f = sheetFlight();
-  const body = { gauge: sheetGauge, burn: sheetBurn, edit: sheetEdit, switch: sheetSwitch, start: sheetStart, climb: sheetClimb, level: sheetLevel, check: sheetCheck, ete: sheetEte, shutdown: sheetShutdown, descent: sheetDescent, landed: sheetLanded, pump: sheetPump }[ui.sheet];
+  const body = { gauge: sheetGauge, burn: sheetBurn, edit: sheetEdit, switch: sheetSwitch, start: sheetStart, climb: sheetClimb, level: sheetLevel, check: sheetCheck, ete: sheetEte, shutdown: sheetShutdown, descent: sheetDescent, landed: sheetLanded, pump: sheetPump, route: sheetRoute }[ui.sheet];
   if (!body || !f) { ui.sheet = null; host.innerHTML = ''; return; }
   const [title, inner] = body(f);
   host.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
@@ -1496,6 +1504,15 @@ function sheetGauge(f) {
     <div id="sheetPreview"></div>
     <div class="mut small">For calibration only: readings are saved to the log and never change any calculation.</div>
     <button class="btn primary block" data-act="saveGauge">Save readings</button>`];
+}
+
+// From / To only. Changing the route never touches entries, the plan or fuel; it's just the label.
+function sheetRoute(f) {
+  return [f.divert ? 'Route (planned)' : 'Route', `
+    <div class="row"><div class="field grow"><label for="sd-from">From</label><input id="sd-from" class="big mono" data-sd="from" value="${esc(ui.sd.from)}" autocapitalize="characters" autocomplete="off" placeholder="KAAA"></div>
+      <div class="field grow"><label for="sd-to">To</label><input id="sd-to" class="big mono" data-sd="to" value="${esc(ui.sd.to)}" autocapitalize="characters" autocomplete="off" placeholder="KBBB"></div></div>
+    ${f.divert ? `<div class="mut small">Diverted to ${esc(f.divert.ident || 'a stop')}; To is the planned destination.</div>` : ''}
+    <button class="btn primary block" data-act="saveRoute">Save route</button>`];
 }
 
 function sheetBurn(f) {
@@ -2263,7 +2280,7 @@ function viewFlightDetail(f) {
   }[e.type] || e.type);
   const evs = f.events.map((e, i) => ({ ...e, i })).sort((a, b) => a.at - b.at);
   const editable = !!f.engineStart;
-  return `<div class="top"><div><div class="kicker"><a href="#log">Log</a> · ${fmtDate(f.engineStart || f.createdAt, f.tz || phoneTZ())} · ${esc(f.tail)}</div><h1>${flightTitle(f)}</h1></div>${f.autoSaved ? '<span class="badge">auto-saved</span>' : ''}</div>
+  return `<div class="top"><div><div class="kicker"><a href="#log">Log</a> · ${fmtDate(f.engineStart || f.createdAt, f.tz || phoneTZ())} · ${esc(f.tail)}</div>${flightHeading(f)}</div>${f.autoSaved ? '<span class="badge">auto-saved</span>' : ''}</div>
   <div class="stack">
     <div class="card"><div class="evrow head" style="padding:0;grid-template-columns:1.4fr 1fr 1fr"><span>ForeFlight vs actual</span><span>Plan</span><span>Actual</span></div>
       <div class="evrow" style="padding:0;grid-template-columns:1.4fr 1fr 1fr;border:none"><span>Flight time</span><span>${dur(s.plannedFlight)}</span><span>${s.actualFlight ? dur(s.actualFlight) : '—'}</span></div>
@@ -2765,6 +2782,16 @@ const actions = {
   saveDescent: () => saveSheet('descent'),
   saveLanded: () => saveSheet('landed'),
   saveBurn: () => saveSheet('burn'),
+  editRoute(el) { openSheet('route', { fid: el.dataset.fid }); setTimeout(() => { const i = $(ui.sd.from ? '#sd-to' : '#sd-from'); if (i && !ui.sd[i.dataset.sd]) i.focus(); }, 50); },
+  saveRoute() {
+    // Look the flight up again: state can be replaced (another copy saved) while the sheet is open.
+    const f = state.flights[ui.sd.fid];
+    if (!f) return closeSheet();
+    f.from = String(ui.sd.from || '').trim().toUpperCase();
+    f.to = String(ui.sd.to || '').trim().toUpperCase();
+    f.routeAt = now();
+    persist(); closeSheet(); render(); toast(`Route ${f.from || '—'} → ${f.to || '—'}`);
+  },
   saveGauge: () => saveSheet('gauge'),
   exportGauges() {
     const rows = [['flight', 'date_utc', 'tail', 'phase', 'flight_timer', 'tank', 'capacity', 'indicated', 'calculated', 'indicated_minus_calculated', 'note']];

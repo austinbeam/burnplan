@@ -52,6 +52,9 @@ export function reconcile(mine, theirs) {
     if (mine.deletedFlights.includes(id)) continue;
     const mf = mine.flights[id];
     if (!mf) { mine.flights[id] = tf; continue; }
+    // A route (From / To) set after the flight started carries a routeAt stamp; the newer one wins,
+    // so a stale copy saving can't put back the old (often blank) airports.
+    if ((tf.routeAt || 0) > (mf.routeAt || 0)) { mf.from = tf.from; mf.to = tf.to; mf.routeAt = tf.routeAt; }
     if (!Array.isArray(tf.events)) continue;
     mf.events = mf.events || [];
     mf.removedEvents = union(mf.removedEvents, tf.removedEvents);

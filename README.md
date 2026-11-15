@@ -150,7 +150,7 @@ If you weren't there to see each tank filled, switch to **Total only** and type 
 
 ## Log
 
-Every flight is kept with its plan, every plan change and every recorded event. Open a flight to see the plan beside what actually happened, edit its history, or export it. Ended flights can be reactivated if you ended them too early.
+Every flight is kept with its plan, every plan change and every recorded event. Open a flight to see the plan beside what actually happened, edit its history, or export it. Ended flights can be reactivated if you ended them too early. Forgot From or To? Tap the route at the top of the Fly page or a logged flight (or **Set route** when one is missing) to set or fix it; it never changes any entry.
 
 ## Your data
 

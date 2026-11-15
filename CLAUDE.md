@@ -132,6 +132,10 @@ A tank marked "done for this flight" (a `park` event) is left where it is. Rebui
 - Settings → Flight timer chooses where the timer reads 0: **At takeoff** (default; Austin's GTX 345 starts at takeoff, and taxi is before +0:00) or **At engine start** (a timer started by hand). A flight keeps the mode it started with.
 - An implausible start entry (for example 20:00 typed for 20 minutes) is blocked with a suggested fix.
 
+### Route after takeoff
+
+From / To can be set or corrected on a started or closed flight: the heading on Fly, Plan (active) and the log detail is tappable (`flightHeading`, sheet `route`, action `saveRoute`), with a **Set route** button when either is blank. A draft still uses Edit setup. It only sets `f.from` / `f.to` (uppercased) and stamps `f.routeAt`; it never touches entries, the plan or fuel. `reconcile` keeps the newer `routeAt`, so a stale copy can't put back blank airports. `test/ui/routetest.py` and the store test cover it.
+
 ### Times, alerts and screens
 
 - Times show local time with Zulu in smaller gray text. Each flight has its own time zone.
