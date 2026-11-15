@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { loadGuide } from './guide.js';
 
 export const APP_NAME = 'Burnplan';
-export const APP_VERSION = 'v46'; // keep in step with VERSION in sw.js
+export const APP_VERSION = 'v47'; // keep in step with VERSION in sw.js
 // Filled in by the deploy workflow with the commit and time; 'dev' when run locally.
 export const APP_BUILD = '__BUILD__';
 const MIN = 60000;
@@ -1973,14 +1973,31 @@ function flightSummary(f) {
 const REQ = { full: 'Top off all', tabs: 'Tips full, mains to tabs', amounts: 'Specific amounts' };
 const fuelings = () => Object.values(state.fuelings || {});
 
-// What's in the tanks for a tail at a moment: the later of the last fueling and the last flight's end.
+// Flights that happened before a moment (a fueling, or now), for fuel on board. A flight counts once its
+// engine started before that moment and it is on the ground: closed, or landed / frozen. Nobody fuels
+// mid-flight, so a fueling started before the flight was ended (or with a shutdown later than the
+// fueling, since Shutdown is often tapped late) still comes after that flight.
+function flightDoneBefore(f, atMs) {
+  if (!f.engineStart || f.engineStart >= atMs) return false;
+  return f.status === 'closed' || !!P.landingAt(f, atMs) || (f.freezeAt != null && f.freezeAt <= atMs);
+}
+// Its calculated end levels as seen from that moment: at shutdown, but not past the moment
+// (never earlier than a recorded landing).
+function flightEndLevels(f, atMs) {
+  let T = f.shutdown || Infinity;
+  if (T > atMs) T = Math.min(T, Math.max(atMs, P.landingAt(f)?.at || 0));
+  return P.estimate(f, f.cfg, T).levels;
+}
+
+// What's in the tanks for a tail at a moment: the later of the last fueling and the last flight.
+// Flights are ordered by engine start, so a fueling recorded after a flight started comes after it.
 function tailFuelState(tailId, atMs = now(), excludeId = null) {
   if (!tailId || !state.tails[tailId]) return null;
   const cfg = cfgForTail(tailId);
   let best = null;
   for (const f of Object.values(state.flights)) {
-    if (f.tail !== tailId || f.status !== 'closed' || !f.shutdown || f.shutdown > atMs) continue;
-    if (!best || f.shutdown > best.at) best = { at: f.shutdown, levels: P.estimate(f, f.cfg, f.shutdown).levels, label: `the end of ${f.from || '—'} → ${f.divert?.ident || f.to || '—'} (calculated)` };
+    if (f.tail !== tailId || !flightDoneBefore(f, atMs)) continue;
+    if (!best || f.engineStart > best.at) best = { at: f.engineStart, levels: flightEndLevels(f, atMs), label: `the end of ${f.from || '—'} → ${f.divert?.ident || f.to || '—'} (calculated)` };
   }
   for (const fu of fuelings()) {
     if (fu.tail !== tailId || fu.id === excludeId || fu.at > atMs) continue;
@@ -2044,15 +2061,15 @@ function fuelingCalc(d) {
   return { cfg, res: P.fuelingResult(fu, cfg.tanks) };
 }
 
-// Calculated burn of this tail's closed flights between the fueling before this one and this one.
+// Calculated burn of this tail's flights between the fueling before this one and this one (see flightDoneBefore).
 // Used only to show the total diff as a share of the burn it measures; never turned into a rate.
 function burnSinceLastFueling(tail, at, excludeId = null) {
   const prev = Math.max(0, ...fuelings().filter((x) => x.tail === tail && x.id !== excludeId && x.at < at).map((x) => x.at));
   let gal = 0;
   for (const f of Object.values(state.flights)) {
-    if (f.tail !== tail || f.status !== 'closed' || !f.shutdown || f.shutdown > at || f.shutdown <= prev) continue;
+    if (f.tail !== tail || !flightDoneBefore(f, at) || f.engineStart <= prev) continue;
     const sum = (o) => Object.values(o || {}).reduce((a, b) => a + (+b || 0), 0);
-    gal += sum(f.startLevels) - sum(P.estimate(f, f.cfg, f.shutdown).levels);
+    gal += sum(f.startLevels) - sum(flightEndLevels(f, at));
   }
   return gal;
 }
