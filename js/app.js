@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { loadGuide } from './guide.js';
 
 export const APP_NAME = 'Burnplan';
-export const APP_VERSION = 'v49'; // keep in step with VERSION in sw.js
+export const APP_VERSION = 'v50'; // keep in step with VERSION in sw.js
 // Filled in by the deploy workflow with the commit and time; 'dev' when run locally.
 export const APP_BUILD = '__BUILD__';
 const MIN = 60000;
@@ -2698,7 +2698,7 @@ function viewAircraft() {
       ${ui.gpsPerm === 'denied' ? '<div class="small" style="color:var(--amber);margin-top:6px">Location is blocked for this site. Allow it in the browser\'s site settings.</div>' : ''}</div>
     <div class="card"><h2>airworthy</h2>
       <div class="mut small">If you run airworthy, put its address here and a Send button appears in the Log for a finished flight's fuel. Nothing is sent until you tap it. Leave it blank if you don't use it.</div>
-      <div class="row"><input id="awUrl" class="grow" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="http://server.local:1200" value="${esc(state.settings.airworthy || '')}" aria-label="airworthy address"><button class="btn sm" data-act="awSave" style="height:44px">Save</button></div></div>
+      <div class="row"><input id="awUrl" class="grow" type="text" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="http://server.local:1200" value="${esc(state.settings.airworthy || '')}" aria-label="airworthy address"><button class="btn sm" data-act="awSave" style="height:44px">Save</button></div></div>
     <div class="card"><h2>Backup</h2><div class="mut small">Everything is stored only on this phone. Export a backup to keep a copy or move to a new phone; import a backup, flight, tail or type file.</div>
       <div class="row"><button class="btn grow" data-act="exportAll">Export backup</button><label class="btn grow" for="importFile">Import</label><input type="file" id="importFile" accept="application/json,.json" class="hidden"></div></div>
     <div class="buildinfo mono">Burnplan ${APP_VERSION} · build ${APP_BUILD.startsWith('__') ? 'dev' : esc(APP_BUILD)}</div>
