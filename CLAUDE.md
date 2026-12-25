@@ -12,6 +12,7 @@ Fuel tank switching planner and in-flight tracker. Built for Austin's Piper PA-3
 - `js/app.js`: all UI (views, sheets, actions, field handlers, alerts, ticker). It is large; grep for `function viewX` / `function sheetX` / action names.
 - `test/planner.test.mjs` (node --test) and `test/ui/*.py` (Playwright click-throughs).
 - `README.md` is also the in-app **Guide** (`#guide`, linked from the Plan/setup header). `js/guide.js` renders a small Markdown subset (headings, lists, tables, code, bold/italic, links, images) and stops at `## For developers`. The README, `js/guide.js` and `docs/img/*.png` are in the service worker's `FILES` and the Pages staging step, so the guide works offline. Keep README Markdown inside that subset, and keep user-facing sections above `## For developers`.
+- `fonts/`: IBM Plex Sans/Mono (latin, woff2, SIL OFL in `fonts/OFL.txt`), bundled so the look works offline. In the SW `FILES` and the Pages staging step.
 - `docs/shots.py` regenerates the README screenshots from sample data (tail `N12345`, KAAA → KBBB). Rerun it when a pictured screen changes.
 
 **User data never leaves the device.** No server, no analytics. Export and import of JSON files is the only way data moves out; a `#import` link (below) can only bring a flight's setup numbers in.
@@ -37,6 +38,13 @@ On every user-visible change, bump **both** `APP_VERSION` in `js/app.js` and `VE
 - Gotcha: the alert bar can cover elements, so use `locator.dispatch_event('click')` instead of `page.click` when that happens.
 - Gotcha: some tests use `page.clock.install` / `run_for` to move time.
 
+## UI layout (v48 redesign, approved by Austin 2026-12-24)
+
+- Look: dark night-panel palette (CSS variables at the top of `app.css`), amber = act/now, blue = left side, orange = right side, tabular mono numerals, 44px+ targets. Tabs have icons; the Fly tab shows a green dot while a flight is active.
+- Fly is built to fit one screen in cruise, one-handed: header (route, `#flyTime` styled as the big timer: type into it to view another moment; it turns amber while not live; `#elapsed` is the always-live timer), the next-switch **hero** (`data-hero`, big countdown `data-cbig` ticked every second, amber `.due` when the plan says switch now), the tank row (gauges with totals/imbalance in the middle, BOTH button there too), two tiles (burn: tap = Set burn / Level off; `data-dest`: lands-with, tap = Update ETE), the "Then" strip, then pump card and GPS card. The **dock** (`data-dock`, fixed above the tabs; `body.docked` adds bottom padding) holds the primary button (Record switch to X / Record the switch / Shut down) and a quick row that changes by phase. **More** (sheet `more`) holds log gauges, set burn, note, GPS check, mark tank done, another moment, route, GPS touchdown, time zone, edit history, end flight, undo start. Edit history / End flight / Undo start are also at the bottom of the Fly page.
+- Plan legs are rows (`.legcard`, with `data-tank`/`data-min`/`data-after`), edited in the leg sheet. Setup folds Burn profile and Reserve & alternate into `details.setupsec` with one-line summaries; Build plan sits in a pinned bar (`data-pinbar`) with the block/lands summary (`#setupSum`).
+- UI tests: `test/ui/common.py` has `open_setup`, `leg_rows`, `open_leg`, `edit_leg`, `close_sheet`.
+
 ## Domain rules Austin has set (don't regress these)
 
 ### Logged events are never dropped or moved by app logic (hard rule)
@@ -54,7 +62,7 @@ On every user-visible change, bump **both** `APP_VERSION` in `js/app.js` and `VE
 - Burn the sides evenly and keep the imbalance under the limit (15 gal, a warning). Sequence: LM → RM (toggling as needed), then LT/RT. Finish on the right side and land balanced. Make legs as long as possible.
 - A flight snapshots its config (`f.cfg`) when built. The one exception: changing a tail's floor (gal or mode) in Settings updates that tail's current draft or active flight's `f.cfg` floor (`applyFloorToFlight`). Austin's rule: this must **not** create a plan version by itself. The current plan is just checked (flagged) against the new floor, and the next rebuild (manual or automatic) uses it. Closed flights keep their floor.
 - Within a tank group, if one side is used up (floor, or marked done), the other side stops at that level when a later group can carry the fuel, so the tips end even instead of absorbing the difference. Only when the later groups can't cover it does it go down to the floor.
-- The user can edit the plan freely, and broken rules are flagged rather than blocked. A leg can be edited by tank, minutes, or target level after it (**After**; minutes are calculated with `timeForFuel`). Tapping a leg's number keeps legs 1..N and regenerates the rest (`rebuildAfterLeg`, `generatePlan({ switchFrom })`, which starts on the other side of the kept tank's group). Planning changes and actual events are kept separate. Every plan change is versioned (`setPlan(f, plan, reason)` archives the old one).
+- The user can edit the plan freely, and broken rules are flagged rather than blocked. A leg can be edited by tank, minutes, or target level after it (**After**; minutes are calculated with `timeForFuel`). Tapping a leg row opens the leg sheet (`openLeg`, sheet `leg`) with the tank/minutes/After fields, **Keep legs 1–N, rebuild the rest** (`keepLeg`) and Delete. Keep regenerates the rest (`rebuildAfterLeg`, `generatePlan({ switchFrom })`, which starts on the other side of the kept tank's group). Planning changes and actual events are kept separate. Every plan change is versioned (`setPlan(f, plan, reason)` archives the old one).
 - All four tanks are approved for takeoff and landing on this airplane; this is configurable per type.
 - Rules and tanks are configurable per type and per tail (tail overrides). Custom types are possible.
 

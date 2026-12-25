@@ -29,7 +29,7 @@ try:
         page.clock.run_for(40*60*1000)
         page.goto('http://localhost:8771/#plan'); page.wait_for_timeout(200)
         print('bar:', page.evaluate("() => [...document.querySelectorAll('.barwrap .bar')[1].children].map(d => d.style.background.replace('var(--tk-','').replace(')','') + ' ' + Math.round(parseFloat(d.style.flex)))")); print('whole:', page.evaluate(JS), '| axis:', page.inner_text('.axis').replace('\n',' '))
-        page.screenshot(path=f'{OUT}/now1.png', full_page=True); print('table:', [t.split(chr(10))[:4] for t in page.locator('.legrow:not(.head)').all_inner_texts()]); print('offplan:', page.locator('.legs .issue').count())
+        page.screenshot(path=f'{OUT}/now1.png', full_page=True); print('table:', [t.split(chr(10))[:4] for t in page.locator('.legcard').all_inner_texts()]); print('offplan:', page.locator('.legs .issue').count())
         page.click('[data-act=planView][data-v=remaining]'); page.wait_for_timeout(100)
         print('remaining axis:', page.inner_text('.axis').replace('\n',' '))
         page.screenshot(path=f'{OUT}/now2.png')

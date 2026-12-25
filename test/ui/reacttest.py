@@ -20,7 +20,7 @@ try:
         page.click('[data-act=reactivate]'); page.click('[data-act=confirmYes]'); page.wait_for_timeout(300)
         print('reactivated -> sheet:', page.locator('.sheet h2').inner_text(), '| toast:', page.inner_text('#toast')[:40])
         page.click('[data-act=closeSheet]'); page.wait_for_timeout(200)
-        print('fly header:', page.inner_text('.top').replace('\n',' ')[:90], '| total:', page.inner_text('.sides .tot .v'))
+        print('fly header:', page.inner_text('.flyhead').replace('\n',' ')[:90], '| total:', page.inner_text('.tankrow .tot'))
         page.goto('http://localhost:8776/#log'); page.wait_for_timeout(200); page.click('.item'); page.wait_for_timeout(200)
         print('events:', [t.split('\n')[0] for t in page.locator('.evrow.tap').all_inner_texts()])
         # second flight can't reactivate while one is active: end it, make another, then try

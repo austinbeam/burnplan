@@ -14,10 +14,10 @@ try:
         page.click('text=Build plan'); page.click('text=Start flight'); page.locator('#sd-at').fill('0:30'); page.locator('#sd-at').dispatch_event('input'); page.click('[data-act=saveStart]'); page.wait_for_timeout(200)
         print('live state:', page.locator('.livedot').count(), page.locator('[data-act=liveTime]').count())
         import re
-        nxt = page.locator('#flyLive .card', has_text='Next planned switch').inner_text()
-        mm = re.search(r'in (\d+):(\d+)', nxt); mins = int(mm.group(1))*60 + int(mm.group(2))
+        nxt = page.locator('[data-hero]').inner_text()
+        mins = int((float(page.locator('[data-cbig]').get_attribute('data-cbig')) - page.evaluate('Date.now()')) / 60000)
         page.fill('#flyTime', '3:00:00'); page.locator('#flyTime').dispatch_event('change'); page.wait_for_timeout(200)
-        print('viewing:', page.locator('.backlive').inner_text(), '|', page.locator('.card.viewing .small').inner_text())
+        print('viewing:', page.locator('.backlive').inner_text(), '|', page.locator('.viewnote').inner_text())
         page.screenshot(path=f'{OUT}/live1.png')
         # first planned switch is around +0:45 from takeoff -> ~15 min from now; alert should still fire while viewing
         page.locator('#flyTime').blur()

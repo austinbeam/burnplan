@@ -1,4 +1,4 @@
-import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import ROOT, OUT
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import *
 import subprocess, time, sys
 from playwright.sync_api import sync_playwright
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8767', '--directory', ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -18,7 +18,7 @@ try:
         page.goto('http://localhost:8767/')
         page.fill('#nt-tail', 'N12345'); page.click('text=Add aircraft')
         typ(page, '#s-from', 'KMDD'); typ(page, '#s-to', 'KVBT')
-        typ(page, '#s-ete', '226'); typ(page, '#s-fuel', '39'); typ(page, '#s-taxi', '20'); typ(page, '#s-cmin', '12')
+        typ(page, '#s-ete', '226'); typ(page, '#s-fuel', '39'); open_setup(page); typ(page, '#s-taxi', '20'); typ(page, '#s-cmin', '12')
         print('calc:', page.inner_text('#setupCalc').replace('\n', ' | '))
         page.screenshot(path=f'{OUT}/c1-setup.png', full_page=True)
         page.click('text=Build plan'); page.wait_for_timeout(200)
@@ -29,15 +29,15 @@ try:
         page.click('text=Start flight'); typ(page, '#sd-at', '10000')
         print('start preview:', page.inner_text('#sheetPreview').replace('\n', ' | '))
         page.click('[data-act=saveStart]'); page.wait_for_timeout(200)
-        print('phase:', page.locator('#flyLive .card').first.inner_text().replace('\n', ' | '))
+        print('phase:', page.locator('[data-burntile]').inner_text().replace('\n', ' | '))
         page.click('[data-sheet=climb]'); page.wait_for_timeout(100)
         page.screenshot(path=f'{OUT}/c3-climb-sheet.png', full_page=True)
         page.click('[data-act=saveClimb]'); page.wait_for_timeout(200)
-        print('phase climbing:', page.locator('#flyLive .card').first.inner_text().replace('\n', ' | '))
+        print('phase climbing:', page.locator('[data-burntile]').inner_text().replace('\n', ' | '))
         page.screenshot(path=f'{OUT}/c4-fly-climbing.png', full_page=True)
         page.clock.run_for(8 * 60 * 1000)
         page.click('[data-sheet=level]'); page.click('[data-act=saveLevel]'); page.wait_for_timeout(200)
-        print('phase after level:', page.locator('#flyLive .card').first.inner_text().replace('\n', ' | '))
+        print('phase after level:', page.locator('[data-burntile]').inner_text().replace('\n', ' | '))
         page.goto('http://localhost:8767/#plan'); page.wait_for_timeout(200)
         print('plan subs in flight:', [t.replace(chr(10),' | ') for t in page.locator('.legsub').all_inner_texts()[:3]])
         page.screenshot(path=f'{OUT}/c5-plan-inflight.png', full_page=True)

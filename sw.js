@@ -1,6 +1,6 @@
 // Offline-first service worker: the whole app is cached on first load.
 // Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'burnplan-v47';
+const VERSION = 'burnplan-v48';
 const FILES = [
   './',
   'index.html',
@@ -16,6 +16,13 @@ const FILES = [
   'docs/img/plan.png',
   'docs/img/fly.png',
   'docs/img/check.png',
+  'fonts/plex-sans-400.woff2',
+  'fonts/plex-sans-500.woff2',
+  'fonts/plex-sans-600.woff2',
+  'fonts/plex-sans-700.woff2',
+  'fonts/plex-mono-400.woff2',
+  'fonts/plex-mono-500.woff2',
+  'fonts/plex-mono-600.woff2',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/icon-maskable-512.png'

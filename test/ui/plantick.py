@@ -1,4 +1,4 @@
-import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import ROOT, OUT
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import *
 import subprocess, time, sys
 from playwright.sync_api import sync_playwright
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8786', '--directory', ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -21,10 +21,10 @@ try:
         page.clock.run_for(3*M); page.wait_for_timeout(300)
         print('t+3m:', mark())
         # editing a leg blocks refresh
-        page.locator('[data-leg-min]').first.click()
+        open_leg(page, 0); page.locator('#sheet [data-leg-min]').click()
         page.clock.run_for(2*M); page.wait_for_timeout(300)
         print('while editing:', mark()[0], '| still focused:', page.evaluate("document.activeElement.dataset.legMin !== undefined"))
-        page.locator('[data-leg-min]').first.blur(); page.clock.run_for(1*M); page.wait_for_timeout(300)
+        page.locator('#sheet [data-leg-min]').blur(); close_sheet(page); page.clock.run_for(1*M); page.wait_for_timeout(300)
         print('after blur:', mark()[0])
         b.close()
 finally: srv.terminate()

@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8774', '--directory', ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1); errs=[]
 M = 60*1000
-def total(page): return page.inner_text('.sides .tot .v')
+def total(page): return page.inner_text('.tankrow .tot')
 def alert(page): return page.inner_text('#alertbar').replace('\n',' | ') if page.locator('#alertbar .inner').count() else 'none'
 def setup(page, ete='226', fuel='39', start='000'):
     page.fill('#nt-tail', 'N12345'); page.click('text=Add aircraft')

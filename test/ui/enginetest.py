@@ -1,4 +1,4 @@
-import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import ROOT, OUT
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import *
 import subprocess, time, sys, json
 from playwright.sync_api import sync_playwright
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8790', '--directory', ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -16,14 +16,14 @@ try:
         page.fill('#nt-tail', 'N12345'); page.click('text=Add aircraft')
         typ(page, '#s-from', 'KLUK'); typ(page, '#s-to', 'KVBT')
         typ(page, '#s-ete', '329'); typ(page, '#s-fuel', '52.8'); page.click('text=Build plan')
-        page.locator('[data-leg-min]').nth(1).fill('80'); page.locator('[data-leg-min]').nth(1).dispatch_event('change'); page.wait_for_timeout(100)
+        edit_leg(page, 1, 'min', '80')
         print('plan note (default):', page.locator('text=Times are your flight timer').inner_text())
         page.goto('http://localhost:8790/#aircraft'); page.wait_for_timeout(200)
         page.locator('[data-act=setTimerFrom][data-v=engine]').dispatch_event('click'); page.wait_for_timeout(200)
         page.goto('http://localhost:8790/#plan'); page.wait_for_timeout(300)
         print('plan note (engine):', page.locator('text=Times are your flight timer').inner_text())
         print('axis:', page.locator('.axis').first.inner_text().replace('\n',' '))
-        print('first rows start:', page.locator('.legrow:not(.head)').nth(0).inner_text().split('\n')[:4])
+        print('first rows start:', page.locator('.legcard').nth(0).inner_text().split('\n')[:4])
         page.click('text=Start flight'); typ(page, '#sd-at', '3000'); page.wait_for_timeout(200)
         print('preview:', page.inner_text('#sheetPreview').replace('\n',' | '))
         page.click('[data-act=saveStart]'); page.wait_for_timeout(300)

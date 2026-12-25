@@ -42,12 +42,12 @@ The type gives the tanks, burn profile and rules. You can change any of them for
 1. On **Plan**, pick the aircraft and enter From and To.
 2. From ForeFlight, enter the **ETE** (takeoff to landing) and the **total fuel** (including taxi).
 3. Check the starting fuel in each tank. It's filled in from your last fueling or last flight.
-4. Optionally adjust taxi, climb, descent or cruise gph, or add an alternate.
-5. Tap **Build plan**.
+4. Optionally open **Burn profile** to adjust taxi, climb, descent or cruise gph, or **Reserve & alternate** to change the reserve or add an alternate. Each shows a one-line summary when folded.
+5. Tap **Build plan** at the bottom. The bar above it shows the block time, burn and what you'll land with.
 
-The plan shows each leg: which tank, when it starts, how long it runs, fuel burned, what's left in the tank, and the left/right imbalance. The colored bar shows the whole flight at a glance.
+The plan shows each leg: which tank, when it runs, how long, fuel burned, what's left in the tank, and the left/right imbalance. The colored bar shows the whole flight at a glance.
 
-You can edit any leg: change the tank, the minutes, or the gallons the tank should have left after it (**After**), and the other is calculated. Tap a leg's number to keep the plan through that leg and rebuild everything after it, for example to lock in the next switch and rebalance the rest. Broken rules are flagged in orange or red, but never blocked; you're the pilot. **Regenerate** goes back to a fresh plan.
+Tap any leg to edit it: change the tank, the minutes, or the gallons the tank should have left after it (**Gal after**), and the other is calculated. The same sheet has **Keep legs 1–N, rebuild the rest**, to lock in the plan through that leg and rebalance everything after it, and **Delete leg**. Broken rules are flagged in orange or red, but never blocked; you're the pilot. **Regenerate** goes back to a fresh plan.
 
 ### Fill in a flight from a link
 
@@ -111,10 +111,12 @@ Tap **Start flight** on the Plan page. Enter the flight timer reading (h:mm:ss, 
 
 The **Fly** page shows:
 
-- the four (or two) tanks with live estimated levels, and the floor as a dashed line,
-- the next planned switch, a countdown, and alerts 2 minutes before and at the switch (the screen stays on),
-- the current burn rate and fuel used,
-- your arrival time and what you'll land with.
+- at the top, the next planned switch with a big countdown, and alerts 2 minutes before and at the switch (the screen stays on). When a switch is due the card turns amber,
+- the tanks with live estimated levels, the floor as a dashed line, and the total, left/right and imbalance in the middle,
+- the current burn rate and fuel used (tap it to **Set burn**), and what you'll land with (tap it to **Update ETE**),
+- the switches still to come.
+
+The buttons you need most sit at the bottom, in reach of your thumb: a big **Record switch** button and a row that changes with the phase of flight (Climb, Descend, GI 275, ETE in cruise; Level off and Landed in the descent; Shut down after landing). **More** holds everything else: log gauges, set burn, notes, mark a tank done, another moment, route, GPS touchdown, time zone, edit history, end flight and undo start.
 
 Record things as they happen. Every entry asks for the time it happened, so you can catch up later if you're busy.
 
@@ -127,8 +129,9 @@ Record things as they happen. Every entry asks for the time it happened, so you 
 | **GI 275** | You read fuel used from the engine monitor (see below). |
 | **Set burn** | You lean or change power and want a new cruise gph. |
 | **Update ETE** | ForeFlight's ETE changes, or you divert to a fuel stop. |
-| **Log gauges** | You want to note the panel gauge readings (for calibration only). |
-| **Landed**, **End flight** | You land, then shut down. |
+| **Log gauges** (under the tanks, or More) | You want to note the panel gauge readings (for calibration only). |
+| **Mark tank done** (More, or the Plan page) | A tank is done for this flight; rebuilds leave it where it is. |
+| **Landed**, **Shut down** / **End flight** | You land, then shut down. |
 
 ### Touchdown time from GPS
 
@@ -150,7 +153,7 @@ Burnplan only changes your cruise burn when you tell it to: with **Set burn**, a
 
 ### Viewing another moment
 
-Type a time into the flight timer box on the Fly page to see the tanks at that moment. Alerts still run on real time, and **Go live** returns to now.
+Tap the big timer at the top of the Fly page (or **More → Another moment**) and type a time to see the tanks at that moment. The timer turns amber while you're not live. Alerts still run on real time, and **Go live** returns to now. **Clock** / **Timer** under it switches between the flight timer and clock time.
 
 ## Fuel tab
 

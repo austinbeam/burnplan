@@ -1,4 +1,4 @@
-import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import ROOT, OUT
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import *
 # Pumped tip tanks (A36 + tips): tips are never on the selector, the plan shows when to pump, the Fly
 # page has a pump card, pump on/off are logged entries that never move, pump reminders fire, and the
 # tail settings have a Tip pumps card. The PA-32 shows none of this.
@@ -21,8 +21,8 @@ try:
         page.fill('#nt-tail', 'N12345'); page.click('text=Add aircraft'); page.wait_for_timeout(200)
         typ(page, '#s-ete', '530'); typ(page, '#s-fuel', '')
         page.click('text=Build plan'); page.wait_for_timeout(300)
-        legs = page.locator('[data-leg-tank]').evaluate_all('els => els.map(e => e.value)')
-        opts = page.locator('[data-leg-tank="0"] option').all_inner_texts()
+        legs = [r[0] for r in leg_rows(page)]
+        open_leg(page, 0); opts = page.locator('#sheet [data-leg-tank="0"] option').all_inner_texts(); close_sheet(page)
         rows = page.locator('[data-pumprow]').all_inner_texts()
         print('plan legs:', legs, '| options', opts, '| pump rows', rows)
         assert opts == ['L', 'R'] and set(legs) <= {'L', 'R'}

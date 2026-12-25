@@ -1,4 +1,4 @@
-import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import ROOT, OUT
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import *
 # Logged events must never be dropped by app logic. A second open copy of the app (another tab, or the
 # installed app plus a browser tab) used to hold stale state and overwrite the log the next time it saved,
 # e.g. on a settings tap or when a new version loaded. A recorded switch then vanished from the flight.
@@ -23,7 +23,7 @@ try:
         a = ctx.new_page(); a.on('pageerror', lambda e: errs.append('A: ' + str(e)))
         a.goto(URL)
         a.fill('#nt-tail', 'N12345'); a.click('text=Add aircraft')
-        typ(a, '#s-ete', '226'); typ(a, '#s-fuel', '39'); typ(a, '#s-taxi', '20'); typ(a, '#s-cmin', '12')
+        typ(a, '#s-ete', '226'); typ(a, '#s-fuel', '39'); open_setup(a); typ(a, '#s-taxi', '20'); typ(a, '#s-cmin', '12')
         a.click('text=Build plan')
         a.click('text=Start flight'); typ(a, '#sd-at', '3000'); a.click('[data-act=saveStart]'); a.wait_for_timeout(300)
         # second copy opens now, while the flight is running

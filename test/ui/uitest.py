@@ -1,4 +1,4 @@
-import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import ROOT, OUT
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import *
 import subprocess, time, sys, os
 from playwright.sync_api import sync_playwright
 
@@ -21,7 +21,7 @@ try:
         page.fill('#nt-tail', 'n12345')
         page.click('text=Add aircraft')
         page.fill('#s-from', 'kvbt'); page.fill('#s-to', 'kluk')
-        page.fill('#s-ete', '4:33'); page.fill('#s-fuel', '70.9'); page.fill('#s-taxi', '20')
+        page.fill('#s-ete', '4:33'); page.fill('#s-fuel', '70.9'); open_setup(page); page.fill('#s-taxi', '20')
         page.locator('#s-taxi').dispatch_event('change')
         shot('01-setup')
         print('setup calc:', page.inner_text('#setupCalc').replace('\n', ' | '))
@@ -30,9 +30,9 @@ try:
         shot('02-plan')
         print('plan issues:', [t for t in page.locator('.issue').all_inner_texts()])
         # edit a leg to break a rule
-        page.locator('[data-leg-min="0"]').fill('100'); page.locator('[data-leg-min="0"]').dispatch_event('change')
+        edit_leg(page, 0, 'min', '100')
         page.wait_for_timeout(100)
-        print('after edit:', page.locator('.issue').all_inner_texts()[:4], page.inner_text('.badge'))
+        print('after edit:', page.locator('.issue').all_inner_texts()[:4], page.inner_text('.top .kicker'))
         shot('03-plan-edited')
         page.click('text=Regenerate')
         # open the app 1:12 after takeoff and say we followed the plan

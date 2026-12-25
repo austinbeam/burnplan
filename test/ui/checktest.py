@@ -20,7 +20,7 @@ try:
         print('preview:', page.inner_text('#sheetPreview').replace('\n',' | '))
         page.screenshot(path=f'{OUT}/chk.png', full_page=True)
         page.click('[data-act=saveCheck]'); page.wait_for_timeout(300)
-        print('toast:', page.inner_text('#toast'), '| phase:', page.locator('#flyLive .card').filter(has_text='Set burn').inner_text().split('\n')[0])
+        print('toast:', page.inner_text('#toast'), '| phase:', page.locator('[data-burntile]').inner_text().split('\n')[0])
         b.close()
 finally: srv.terminate()
 print('ERRORS', errs)

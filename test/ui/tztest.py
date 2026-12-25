@@ -17,7 +17,7 @@ try:
         page.click('[data-act=sdTmode]'); page.locator('#sd-at').fill('1400'); page.locator('#sd-at').dispatch_event('input')
         print('CT start label:', page.locator('label[for=sd-at]').inner_text(), '|', page.inner_text('#sdAtOther'))
         page.click('[data-act=saveStart]'); page.wait_for_timeout(200)
-        print('CT header:', page.locator('.top .kicker').nth(1).inner_text())
+        print('CT header:', page.locator('.top .kicker').first.inner_text())
         state = c1.storage_state(); c1.close()
         # same data, phone now on Eastern, 1h later
         c2 = b.new_context(viewport={'width': 412, 'height': 915}, timezone_id='America/New_York', storage_state=state); page = c2.new_page()
@@ -25,7 +25,7 @@ try:
         page.clock.install(time=T0 + 3600)
         page.goto('http://localhost:8777/#fly'); page.wait_for_timeout(300)
         print('ET url/top:', page.url, page.inner_text('#app')[:200].replace(chr(10),' / '), errs)
-        print('ET header:', page.locator('.top .kicker').nth(1).inner_text())
+        print('ET header:', page.locator('.top .kicker').first.inner_text())
         print('ET notice:', page.locator('.card:has([data-ftz])').inner_text().replace('\n',' | ')[:140])
         page.screenshot(path=f'{OUT}/tz1.png')
         # record a switch by clock: 14:45 means 14:45 CDT
@@ -39,7 +39,7 @@ try:
         # Zulu mode
         page.goto('http://localhost:8777/#aircraft'); page.wait_for_timeout(200); page.click('[data-act=clockMode][data-v=zulu]')
         page.goto('http://localhost:8777/#fly'); page.wait_for_timeout(300)
-        print('Zulu header:', page.locator('.top .kicker').nth(1).inner_text(), '| notice shown:', page.locator('[data-ftz]').count())
+        print('Zulu header:', page.locator('.top .kicker').first.inner_text(), '| notice shown:', page.locator('[data-ftz]').count())
         b.close()
 finally: srv.terminate()
 print('ERRORS', errs)

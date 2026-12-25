@@ -6,7 +6,7 @@ time.sleep(1); errs=[]; M=60000
 def typ(page, sel, text):
     page.locator(sel).click(); page.locator(sel).fill('')
     for k in text: page.keyboard.type(k)
-card = lambda page: page.locator('#flyLive .card').filter(has_text='Fuel burn').inner_text().replace('\n',' | ')
+card = lambda page: page.locator('[data-burntile]').inner_text().replace('\n',' | ')
 try:
     with sync_playwright() as p:
         b = p.chromium.launch(); page = b.new_page(viewport={'width': 412, 'height': 915})

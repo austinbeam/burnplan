@@ -23,10 +23,10 @@ try:
         page.click('[data-act=sdUseGuess]'); page.wait_for_timeout(100)
         print('after fix:', page.input_value('#sd-at'), '|', page.inner_text('#sdAtOther'), '|', page.inner_text('#sheetPreview').replace('\n',' | '))
         page.click('[data-act=saveStart]'); page.wait_for_timeout(300)
-        print('fly:', page.inner_text('.top').replace('\n',' ')[-30:], '| total', page.inner_text('.sides .tot .v'))
+        print('fly:', page.inner_text('.flyhead').replace('\n',' ')[-30:], '| total', page.inner_text('.tankrow .tot'))
         # undo start
         page.click('[data-act=resetStart]'); page.click('[data-act=confirmYes]'); page.wait_for_timeout(300)
-        print('after undo: start button', page.locator('[data-sheet=start]').count(), '| badge', page.locator('.top .badge').inner_text())
+        print('after undo: start button', page.locator('[data-sheet=start]').count(), '| badge', page.locator('.flyhead .badge').inner_text())
         b.close()
 finally: srv.terminate()
 print('ERRORS', errs)

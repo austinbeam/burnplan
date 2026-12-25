@@ -1,4 +1,4 @@
-import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import ROOT, OUT
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import *
 # Built-in types: a Cessna with a BOTH selector shows and plans Both; the PA-32 looks as before.
 # Adding a tail confirms the cruise gph. Settings has a prefilled "Request an aircraft type" issue link.
 import subprocess, time, sys
@@ -27,8 +27,8 @@ try:
         assert tails['N172SP']['overrides'] == {'burn': {'cruise': 9}}
         typ(page, '#s-ete', '130'); typ(page, '#s-fuel', '24')
         page.click('text=Build plan'); page.wait_for_timeout(200)
-        legs = [x for x in page.locator('[data-leg-tank]').evaluate_all('els => els.map(e => e.value)')]
-        opts = page.locator('[data-leg-tank="0"] option').all_inner_texts()
+        legs = [r[0] for r in leg_rows(page)]
+        open_leg(page, 0); opts = page.locator('#sheet [data-leg-tank="0"] option').all_inner_texts(); close_sheet(page)
         print('plan legs:', legs, '| options', opts)
         assert legs == ['BOTH'] and opts == ['L', 'BOTH', 'R']
         page.screenshot(path=f'{OUT}/both-plan.png', full_page=True)

@@ -1,4 +1,4 @@
-import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import ROOT, OUT
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from common import *
 import subprocess, time, sys, json
 from playwright.sync_api import sync_playwright
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8789', '--directory', ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -16,11 +16,11 @@ try:
         page.fill('#nt-tail', 'N12345'); page.click('text=Add aircraft')
         typ(page, '#s-from', 'KLUK'); typ(page, '#s-to', 'KVBT')
         typ(page, '#s-ete', '329'); typ(page, '#s-fuel', '52.8'); page.click('text=Build plan')
-        page.locator('[data-leg-min]').nth(1).fill('80'); page.locator('[data-leg-min]').nth(1).dispatch_event('change'); page.wait_for_timeout(100)
+        edit_leg(page, 1, 'min', '80')
         page.click('text=Start flight'); typ(page, '#sd-at', '3200'); page.click('[data-act=saveStart]'); page.wait_for_timeout(200)
         page.clock.run_for(15*M)
         page.goto('http://localhost:8789/#plan'); page.wait_for_timeout(300)
-        legs = lambda: [page.locator(f'.legrow select').nth(i).input_value() for i in range(page.locator('.legrow select').count())]
+        legs = lambda: [r[0] for r in leg_rows(page)]
         print('before:', legs())
         page.locator('[data-act=toggleDone][data-tank=RM]').dispatch_event('click'); page.wait_for_timeout(300)
         print('after:', legs())
