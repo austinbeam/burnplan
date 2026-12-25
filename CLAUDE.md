@@ -15,7 +15,7 @@ Fuel tank switching planner and in-flight tracker. Built for Austin's Piper PA-3
 - `fonts/`: IBM Plex Sans/Mono (latin, woff2, SIL OFL in `fonts/OFL.txt`), bundled so the look works offline. In the SW `FILES` and the Pages staging step.
 - `docs/shots.py` regenerates the README screenshots from sample data (tail `N12345`, KAAA → KBBB). Rerun it when a pictured screen changes.
 
-**User data never leaves the device.** No server, no analytics. Export and import of JSON files is the only way data moves out; a `#import` link (below) can only bring a flight's setup numbers in.
+**User data never leaves the device.** No server, no analytics. Export and import of JSON files, and the optional tapped "Send to airworthy" link, are the only ways data moves out; a `#import` link (below) can only bring a flight's setup numbers in.
 
 **This repo is public: no real tail numbers or personal identifiers anywhere.** That covers code, tests, fixtures, comments, docs, screenshots and commit messages. Use the sample tail `N12345` in tests and docs. Never write Austin's actual registration. If one slips in, scrub it from history too (`git filter-repo --replace-text` plus a force-push), not just from the tip.
 
@@ -106,6 +106,13 @@ The timeline is taxi → climb → cruise → descent → taxi-in.
 - `#import?from=&to=&ete=&fuel=&tail=` (all optional; `ete` is `h:mm` or minutes, `fuel` is ForeFlight total incl. taxi) fills Setup (`takeImportLink` / `applyImport` in app.js), runs at boot and on `hashchange`, then `history.replaceState` to `#setup` so reload/back don't re-import. Documented for users in the README ("Fill in a flight from a link").
 - It only fills the draft and shows `ui.importNote`. It never builds a plan, never touches an active flight (toast and goes to Fly), never sets cruise gph (the link has no gph). A planned flight with a different route asks first, then is set to `saved` (kept in the Log). Same route: edits that planned flight's setup; nothing changes until Build. `tail` is matched to a tail on the phone ignoring case/dashes; otherwise the tail already picked in Setup stays.
 - Why: ForeFlight has no API for individual pilots and the app has no backend, so links are made outside the app (by hand, or by Claude with Austin's ForeFlight connector, also in his flight briefs). Hash fragments never reach a server, so "data stays on device" holds. Real links carry real tails: never put one in the repo. `test/ui/importtest.py` covers it.
+
+### Send to airworthy (optional, off by default)
+
+- `state.settings.airworthy` holds the origin of the user's own airworthy server (Settings → airworthy). Blank, the default, shows nothing anywhere.
+- It's a tapped link, never a request: `<origin>/burnplan#f=id~tail~date~from~to~gallons~minutes&f=...` (`airworthyLink`). airworthy's page reads the fragment and saves only when the user taps Save. This keeps "data never leaves the device" to things the user does. Don't turn it into a background upload.
+- Gallons are `finalUsed` (typed at shutdown), or the estimate at shutdown. `f.awSent` remembers the number last sent, so a corrected flight counts as unsent. airworthy replaces a flight sent again (keyed by flight id).
+- `test/ui/airworthytest.py` covers it.
 
 ### In-flight cruise burn
 

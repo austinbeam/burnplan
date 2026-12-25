@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { loadGuide } from './guide.js';
 
 export const APP_NAME = 'Burnplan';
-export const APP_VERSION = 'v48'; // keep in step with VERSION in sw.js
+export const APP_VERSION = 'v49'; // keep in step with VERSION in sw.js
 // Filled in by the deploy workflow with the commit and time; 'dev' when run locally.
 export const APP_BUILD = '__BUILD__';
 const MIN = 60000;
@@ -2465,6 +2465,20 @@ function calibrationCard() {
     <button class="btn" data-act="exportGauges">Export gauge data (CSV)</button></div>`;
 }
 
+// ---- airworthy (optional) ---------------------------------------------------
+// Someone who runs airworthy (a self-hosted maintenance tracker) can send it a finished flight's fuel.
+// It's a plain link the user taps: the flight sits after the #, and Burnplan itself sends nothing.
+const awUsed = (f) => f.finalUsed ?? P.estimate(f, f.cfg, f.shutdown).used;
+const awReady = (f) => f.status === 'closed' && f.engineStart && f.shutdown && f.to && awUsed(f) > 0;
+const awUnsent = () => Object.values(state.flights).filter((f) => awReady(f) && f.awSent !== f1(awUsed(f))).sort((a, b) => b.engineStart - a.engineStart).slice(0, 25);
+function airworthyLink(flights) {
+  const one = (f) => [f.id, f.tail, new Intl.DateTimeFormat('en-CA', { timeZone: f.tz || phoneTZ(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(takeoffOf(f) || f.engineStart),
+    f.from || '', f.divert?.ident || f.to, f1(awUsed(f)), Math.round((f.shutdown - f.engineStart) / MIN)].map((x) => String(x).replace(/~/g, '')).join('~');
+  return `${state.settings.airworthy}/burnplan#${flights.map((f) => `f=${encodeURIComponent(one(f))}`).join('&')}`;
+}
+const airworthyButton = (flights, label) => (state.settings.airworthy && flights.length
+  ? `<a class="btn" href="${esc(airworthyLink(flights))}" target="_blank" rel="noopener" data-act="awSent" data-ids="${esc(flights.map((f) => f.id).join(' '))}">${label}</a>` : '');
+
 function viewLog() {
   if (ui.sub && state.flights[ui.sub]) return viewFlightDetail(state.flights[ui.sub]);
   const flights = Object.values(state.flights).sort((a, b) => (b.engineStart || b.createdAt) - (a.engineStart || a.createdAt));
@@ -2476,6 +2490,7 @@ function viewLog() {
   const fPct = avg(withFuel.map((f) => (f.finalUsed / (f.plannedFuel ?? f.totalFuel) - 1) * 100));
   return `<div class="top"><div><div class="kicker">Log</div><h1>Flights</h1></div></div>
   <div class="stack">
+    ${airworthyButton(awUnsent(), `Send fuel used to airworthy (${awUnsent().length} new)`)}
     ${closed.length ? `<div class="card"><h2>You vs ForeFlight (${closed.length} flight${closed.length > 1 ? 's' : ''})</h2>
       <div class="kv"><span class="mut">Avg flight time vs ETE</span><span class="v">${tErr == null ? '—' : (tErr >= 0 ? '+' : '') + Math.round(tErr) + ' min'}</span></div>
       <div class="kv"><span class="mut">Avg fuel error (GI 275)</span><span class="v">${fErr == null ? '—' : `${fErr >= 0 ? '+' : ''}${f1(fErr)} gal (${fPct >= 0 ? '+' : ''}${f1(fPct)}%)`}</span></div>
@@ -2527,6 +2542,7 @@ function viewFlightDetail(f) {
     ${planVersionsCard(f)}
     ${setupCard(f)}
     <div class="row"><button class="btn grow" data-act="exportCsv" data-id="${f.id}">Export CSV</button><button class="btn grow" data-act="exportFlight" data-id="${f.id}">Export flight file</button></div>
+    ${awReady(f) ? airworthyButton([f], `Send ${f1(awUsed(f))} gal used to airworthy`) : ''}
     <div class="row">${f.id === state.activeFlightId ? '' : `<button class="btn danger grow" data-act="deleteFlight" data-id="${f.id}">Delete</button>`}</div>
     ${f.id !== state.activeFlightId && !f.engineStart ? `<button class="btn outline" data-act="reopen" data-id="${f.id}">Make this the current flight</button>` : ''}
     ${f.engineStart && f.status !== 'closed' ? `<button class="btn" data-act="resetStart" data-id="${f.id}">Undo start (back to planned)</button>` : ''}
@@ -2680,6 +2696,9 @@ function viewAircraft() {
       <div class="mut small">Near arrival, while Burnplan is open, the phone's GPS groundspeed catches your touchdown and Landed starts from it. Nothing leaves the phone.</div>
       <div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px" role="group" aria-label="Touchdown from GPS">${[['on', 'On'], ['off', 'Off']].map(([k, l]) => { const on = (state.settings.gpsLand === true) === (k === 'on'); return `<button class="${on ? 'on' : ''}" aria-pressed="${on}" data-act="gpsSetting" data-v="${k}">${l}</button>`; }).join('')}</div>
       ${ui.gpsPerm === 'denied' ? '<div class="small" style="color:var(--amber);margin-top:6px">Location is blocked for this site. Allow it in the browser\'s site settings.</div>' : ''}</div>
+    <div class="card"><h2>airworthy</h2>
+      <div class="mut small">If you run airworthy, put its address here and a Send button appears in the Log for a finished flight's fuel. Nothing is sent until you tap it. Leave it blank if you don't use it.</div>
+      <div class="row"><input id="awUrl" class="grow" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="http://server.local:1200" value="${esc(state.settings.airworthy || '')}" aria-label="airworthy address"><button class="btn sm" data-act="awSave" style="height:44px">Save</button></div></div>
     <div class="card"><h2>Backup</h2><div class="mut small">Everything is stored only on this phone. Export a backup to keep a copy or move to a new phone; import a backup, flight, tail or type file.</div>
       <div class="row"><button class="btn grow" data-act="exportAll">Export backup</button><label class="btn grow" for="importFile">Import</label><input type="file" id="importFile" accept="application/json,.json" class="hidden"></div></div>
     <div class="buildinfo mono">Burnplan ${APP_VERSION} · build ${APP_BUILD.startsWith('__') ? 'dev' : esc(APP_BUILD)}</div>
@@ -2942,6 +2961,21 @@ const actions = {
   exportFlight(el) {
     const f = state.flights[el.dataset.id];
     download(`${f.from || 'flight'}-${f.to || ''}-${new Date(f.engineStart || f.createdAt).toISOString().slice(0, 10)}.burnplan.json`, JSON.stringify({ kind: 'flight', app: APP_NAME, flight: f, tail: state.tails[f.tail] || null }, null, 1), 'application/json');
+  },
+  awSent(el) {
+    window.open(el.href, '_blank', 'noopener');
+    for (const id of el.dataset.ids.split(' ')) if (state.flights[id]) state.flights[id].awSent = f1(awUsed(state.flights[id]));
+    persist(); render();
+  },
+  awSave() {
+    const v = document.getElementById('awUrl').value.trim();
+    let url = null;
+    if (v) {
+      try { url = new URL(/^[a-z]+:\/\//i.test(v) ? v : `http://${v}`); } catch (e) { /* handled below */ }
+      if (!url || !/^https?:$/.test(url.protocol)) return toast('Enter an address such as http://server.local:1200');
+    }
+    state.settings.airworthy = url ? url.origin : null;
+    persist(); render(); toast(url ? 'Saved' : 'Turned off');
   },
   replayEnd(el) { ui.replayAt = null; ui.replayFid = el.dataset.fid; render(); },
   newFueling(el) { state.fuelDraft = newFuelDraft(el.dataset.tail); persist(); go('fuel', 'edit'); },

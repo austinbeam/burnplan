@@ -167,11 +167,20 @@ Every flight is kept with its plan, every plan change and every recorded event. 
 
 ## Your data
 
-Everything stays on your phone. There's no account, no server and no analytics. GPS touchdown detection reads location only on the phone and doesn't keep it.
+Everything stays on your phone unless you export it or tap a Send button. There's no account, no server and no analytics. GPS touchdown detection reads location only on the phone and doesn't keep it.
 
 - **Settings → Backup → Export backup** saves a file with all your flights, aircraft and settings. Keep a copy, or use it to move to a new phone.
 - **Import** reads a backup, flight, tail or type file. Imports are merged and never delete anything.
 - Clearing your browser's site data deletes everything, so export a backup first.
+
+### Send fuel used to airworthy
+
+[airworthy](https://github.com/austinbeam/airworthy) is a separate, self-hosted tracker for an airplane's maintenance and logbooks. If you run it, enter its address under **Settings → airworthy**. A finished flight in the Log then has a **Send** button, and the Log page has one for every flight you haven't sent yet.
+
+- The button is a link. It opens airworthy with the tail, date, airports, gallons used and engine time filled in, and you tap **Save** there.
+- Those numbers are in the link after the `#`, so they go only to the address you entered. Burnplan never sends anything by itself.
+- Your phone has to be able to reach airworthy, for example on your home Wi-Fi. Flights wait in the Log until you send them.
+- Sending a flight again after a correction replaces the old number.
 
 ## Guide in the app
 
