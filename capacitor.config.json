@@ -1,0 +1,8 @@
+{
+  "appId": "com.austinbeam.burnplan",
+  "appName": "Burnplan",
+  "webDir": "www",
+  "backgroundColor": "#0F1217",
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "never", "backgroundColor": "#0F1217" }
+}

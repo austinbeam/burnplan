@@ -3315,7 +3315,10 @@ if (!checkIdle()) { checkLanding(); render(); }
 S.requestPersistence();
 // Updates: check whenever the app comes to the front; when a new version takes over, reload into it
 // (unless a panel is open, in which case say so and reload when it closes).
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+// The store apps (Capacitor) ship their files inside the app and update through the store,
+// so they never register the service worker.
+const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });

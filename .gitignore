@@ -3,3 +3,4 @@ _site/
 .DS_Store
 test/ui/shots/
 __pycache__/
+www/
